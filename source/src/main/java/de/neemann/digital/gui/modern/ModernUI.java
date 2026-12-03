@@ -187,7 +187,7 @@ public final class ModernUI {
 
     private static void startAppearanceMonitor() {
         if (!SystemInfo.isMacOS || GraphicsEnvironment.isHeadless()) return;
-        appearanceMonitor = new Timer(1200, event -> {
+        appearanceMonitor = new Timer(5000, event -> {
             if (appearanceCheckInFlight) return;
             appearanceCheckInFlight = true;
             Thread detector = new Thread(() -> {
@@ -241,6 +241,11 @@ public final class ModernUI {
                 && Boolean.TRUE.equals(panel.getClientProperty("modern.sidebar"))) {
             boolean nativeVibrancy = Vibrancy.isAvailable();
             panel.setBackground(nativeVibrancy ? new Color(0, 0, 0, 0) : surface);
+        } else if (component instanceof JPanel panel
+                && Boolean.TRUE.equals(panel.getClientProperty("modern.surfacePanel"))) {
+            panel.setBackground(surface);
+            if (panel.getBorder() instanceof TitledBorder titled)
+                titled.setTitleColor(muted);
         } else if (component instanceof JLabel label
                 && Boolean.TRUE.equals(label.getClientProperty("modern.brand"))) {
             label.setForeground(ink);
@@ -365,10 +370,14 @@ public final class ModernUI {
             progress.putClientProperty("JProgressBar.largeHeight", false);
             progress.setBorderPainted(false);
         } else if (component instanceof JPanel panel) {
-            if (panel.getBackground() instanceof UIResource) panel.setBackground(surface);
+            if (panel.getBackground() instanceof UIResource) {
+                panel.setBackground(surface);
+                panel.putClientProperty("modern.surfacePanel", true);
+            }
             if (panel.getBorder() instanceof TitledBorder titled) {
                 titled.setTitleColor(muted);
                 titled.setTitleFont(panel.getFont().deriveFont(Font.BOLD));
+                panel.putClientProperty("modern.surfacePanel", true);
             }
         }
     }

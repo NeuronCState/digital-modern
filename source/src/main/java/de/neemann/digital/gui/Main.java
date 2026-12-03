@@ -420,7 +420,9 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                         .put(KeyStroke.getKeyStroke(KeyEvent.VK_F6, 0), "digNone");
                 treeModel = new LibraryTreeModel(library);
                 modernSplit.setLeftComponent(createTreeComponent());
-                modernSplit.setRightComponent(circuitScrollPanel);
+                getContentPane().remove(statusLabel);
+                modernSplit.setRightComponent(de.neemann.digital.gui.modern.ModernUI
+                        .createCanvasWorkspace(circuitScrollPanel, statusLabel));
                 modernSplit.setContinuousLayout(true);
                 modernSplit.setBorder(BorderFactory.createEmptyBorder());
                 modernSplit.setOpaque(false);
@@ -428,9 +430,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 modernSplit.setDividerSize(1);
                 modernSplit.setResizeWeight(0);
                 modernSplit.setDividerLocation(252);
-                getContentPane().remove(statusLabel);
-                componentOnPane = de.neemann.digital.gui.modern.ModernUI
-                        .createCanvasWorkspace(modernSplit, statusLabel);
+                componentOnPane = modernSplit;
                 getContentPane().add(componentOnPane, BorderLayout.CENTER);
                 revalidate();
             }
@@ -616,6 +616,25 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             }
         }.setToolTip(Lang.get("menu_openWin_tt")).setEnabledChain(allowAll);
 
+        ToolTipAction openExample = new ToolTipAction(java.util.Locale.getDefault().getLanguage().equals("zh") ? "打开示例…" : "Open Example…", ICON_OPEN) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (ClosingWindowListener.checkForSave(Main.this, Main.this)) {
+                    File examplesDir = resolveExamplesDir();
+                    JFileChooser fc = new MyFileChooser(examplesDir);
+                    fc.setFileFilter(new FileNameExtensionFilter("Circuit", "dig"));
+                    fc.addChoosableFileFilter(new FileNameExtensionFilter("FSM", "fsm"));
+                    if (fc.showOpenDialog(Main.this) == JFileChooser.APPROVE_OPTION) {
+                        File file = fc.getSelectedFile();
+                        if (file.getName().endsWith(".fsm"))
+                            new FSMFrame(Main.this, library, file).setVisible(true);
+                        else
+                            loadFile(file, true, false);
+                    }
+                }
+            }
+        }.setEnabledChain(allowAll);
+
         JMenu openRecent = new JMenu(Lang.get("menu_openRecent"));
         JMenu openRecentNewWindow = new JMenu(Lang.get("menu_openRecentNewWindow"));
         fileHistory.setMenu(openRecent, openRecentNewWindow);
@@ -693,6 +712,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         file.add(newFile.createJMenuItem());
         file.add(newSubFile.createJMenuItem());
         file.add(open.createJMenuItem());
+        file.add(openExample.createJMenuItem());
         file.add(openRecent);
         file.add(openWin.createJMenuItem());
         file.add(openRecentNewWindow);
@@ -705,6 +725,19 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         toolBar.add(save.createJButtonNoText());
 
         return save;
+    }
+
+    private static File resolveExamplesDir() {
+        File libDir = ElementLibrary.getLibPath();
+        if (libDir != null && libDir.getParentFile() != null) {
+            File bundled = new File(libDir.getParentFile(), "examples");
+            if (bundled.isDirectory())
+                return bundled;
+        }
+        File local = new File("examples");
+        if (local.isDirectory())
+            return local;
+        return null;
     }
 
     private ToolTipAction createVHDLExportAction() {
@@ -940,7 +973,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         ToolTipAction find = new ToolTipAction(Lang.get("menu_find")) {
             @Override
             public void actionPerformed(ActionEvent actionEvent) {
-                String search = showInputDialog(Lang.get("menu_find"));
+                String search = showInputDialog(Main.this, Lang.get("menu_find"));
                 if (search != null && !search.isEmpty()) {
                     ArrayList<VisualElement> found = getCircuitComponent().getCircuit().findElements(search);
                     getCircuitComponent().removeHighLighted();
@@ -981,10 +1014,13 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             @Override
             public void actionPerformed(ActionEvent actionEvent) {
                 if (!circuitComponent.isLocked()) {
-                    String prefix = showInputDialog(Lang.get("menu_addPrefix"));
+                    String prefix = showInputDialog(Main.this, Lang.get("menu_addPrefix"));
                     if (prefix != null && prefix.length() > 0) {
                         Modifications.Builder<Circuit> builder = new Modifications.Builder<>(Lang.get("menu_addPrefix"));
-                        for (Drawable d : circuitComponent.getHighLighted()) {
+                        java.util.Collection<? extends Drawable> targets = !circuitComponent.getSelectedElements().isEmpty()
+                                ? circuitComponent.getSelectedElements()
+                                : circuitComponent.getHighLighted();
+                        for (Drawable d : targets) {
                             if (d instanceof VisualElement) {
                                 VisualElement v = (VisualElement) d;
                                 if (v.equalsDescription(In.DESCRIPTION) || v.equalsDescription(Out.DESCRIPTION)) {
@@ -1004,7 +1040,10 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             public void actionPerformed(ActionEvent actionEvent) {
                 if (!circuitComponent.isLocked()) {
                     Modifications.Builder<Circuit> builder = new Modifications.Builder<>(Lang.get("menu_removePrefix"));
-                    for (Drawable d : circuitComponent.getHighLighted()) {
+                    java.util.Collection<? extends Drawable> targets = !circuitComponent.getSelectedElements().isEmpty()
+                            ? circuitComponent.getSelectedElements()
+                            : circuitComponent.getHighLighted();
+                    for (Drawable d : targets) {
                         if (d instanceof VisualElement) {
                             VisualElement v = (VisualElement) d;
                             if (v.equalsDescription(In.DESCRIPTION) || v.equalsDescription(Out.DESCRIPTION)) {
@@ -1374,9 +1413,13 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             @Override
             public void actionPerformed(ActionEvent actionEvent) {
                 try {
-                    model = new ModelCreator(getCircuitComponent().getCircuit(), library).createModel(false);
-                    Statistics stats = new Statistics(model);
-                    new StatsDialog(Main.this, stats.getTableModel()).setVisible(true);
+                    Model statsModel = new ModelCreator(getCircuitComponent().getCircuit(), library).createModel(false);
+                    try {
+                        Statistics stats = new Statistics(statsModel);
+                        new StatsDialog(Main.this, stats.getTableModel()).setVisible(true);
+                    } finally {
+                        statsModel.close();
+                    }
                 } catch (ElementNotFoundException | PinException | NodeException e) {
                     new ErrorMessage(Lang.get("msg_couldNotCreateStats")).addCause(e).show(Main.this);
                 }

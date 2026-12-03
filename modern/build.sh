@@ -153,29 +153,43 @@ cmd_jar() {
     hdr "jar"
     local JDK; JDK=$(detect_jdk) || fail "JDK 21 not found (run: ./build.sh deps)"
     mkdir -p .build/classes modern/dist
-    # Resolve JNA (needed by Vibrancy.java). Populated by Maven; otherwise
-    # we look for it under the standard local repository.
-    local JNA_JAR="$HOME/.m2/repository/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar"
-    [[ -f "$JNA_JAR" ]] || fail "jna-5.14.0.jar not found at $JNA_JAR — run './build.sh jlink' once so Maven downloads it"
+    # Prefer the current Maven artifact. The repository-root Digital.jar can
+    # be an older upstream jar and silently ships stale CLI/UI classes.
+    local BASE_JAR="source/target/Digital.jar"
+    [[ -f "$BASE_JAR" ]] || BASE_JAR="Digital.jar"
+    [[ -f "$BASE_JAR" ]] || fail "Digital.jar not found; run: ./build.sh jlink"
+    # Resolve JNA (needed by Vibrancy.java), falling back to staged/bundled jars
+    # so './build.sh jar' and './build.sh app' work without running Maven first.
+    local JNA_JAR=""
+    for candidate in \
+        "$HOME/.m2/repository/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar" \
+        ".build/staging/jna-5.14.0.jar" \
+        "modern/dist/Digital.app/Contents/app/jna-5.14.0.jar"; do
+        if [[ -f "$candidate" ]]; then JNA_JAR="$candidate"; break; fi
+    done
+    [[ -n "$JNA_JAR" ]] || fail "jna-5.14.0.jar not found — run './build.sh jlink' once so Maven downloads it"
     log "compiling modern UI overlay (target release 21)..."
     "$JDK/bin/javac" --release 21 -encoding UTF-8 \
-        -cp "Digital.jar:modern/lib/flatlaf-3.7.jar:$JNA_JAR" \
+        -cp "$BASE_JAR:modern/lib/flatlaf-3.7.jar:$JNA_JAR" \
         -d .build/classes \
         source/src/main/java/de/neemann/digital/gui/modern/ModernUI.java \
         source/src/main/java/de/neemann/digital/gui/modern/Vibrancy.java \
         source/src/main/java/de/neemann/gui/IconCreator.java \
+        source/src/main/java/de/neemann/gui/Mouse.java \
         source/src/main/java/de/neemann/digital/gui/components/tree/SelectTree.java \
         source/src/main/java/de/neemann/digital/gui/Main.java \
         source/src/main/java/de/neemann/digital/gui/components/CircuitComponent.java \
         source/src/main/java/de/neemann/digital/gui/components/data/GraphComponent.java \
         source/src/main/java/de/neemann/digital/gui/components/table/ExpressionComponent.java \
         source/src/main/java/de/neemann/digital/gui/components/karnaugh/KarnaughMapComponent.java \
+        source/src/main/java/de/neemann/digital/draw/library/ElementLibrary.java \
         source/src/main/java/de/neemann/digital/draw/shapes/InputShape.java \
         source/src/main/java/de/neemann/digital/draw/graphics/ColorScheme.java \
         source/src/main/java/de/neemann/digital/draw/graphics/GraphicSwing.java \
         source/src/main/java/de/neemann/digital/fsm/gui/FSMComponent.java
-    cp Digital.jar modern/dist/Digital.jar
-    "$JDK/bin/jar" uf modern/dist/Digital.jar -C .build/classes . -C modern/resources .
+    find .build/classes -name '._*' -delete 2>/dev/null || true
+    cp "$BASE_JAR" modern/dist/Digital.jar
+    COPYFILE_DISABLE=1 "$JDK/bin/jar" uf modern/dist/Digital.jar -C .build/classes . -C modern/resources .
     cp modern/lib/flatlaf-3.7.jar modern/dist/
 
     # Rewrite the manifest so Main-Class and Class-Path are set correctly.
@@ -318,6 +332,24 @@ _stage_jar_for_jpackage() {
         "$m2/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar"; do
         [[ -f "$j" ]] && cp "$j" .build/staging/
     done
+    # Bundle the standard 74xx / DIL Chips / RAMs component library alongside
+    # Digital.jar so ElementLibrary.getLibPath() discovers Contents/app/lib.
+    local LIB_SRC=""
+    if [[ -d lib ]]; then
+        LIB_SRC="lib"
+    elif [[ -d source/src/main/dig/lib ]]; then
+        LIB_SRC="source/src/main/dig/lib"
+    fi
+    if [[ -n "$LIB_SRC" ]]; then
+        log "bundling circuit component library from $LIB_SRC..."
+        COPYFILE_DISABLE=1 cp -R "$LIB_SRC" .build/staging/lib
+        find .build/staging/lib -name '._*' -delete 2>/dev/null || true
+    fi
+    if [[ -d examples ]]; then
+        log "bundling example circuits..."
+        COPYFILE_DISABLE=1 cp -R examples .build/staging/examples
+        find .build/staging/examples -name '._*' -delete 2>/dev/null || true
+    fi
     # Copy icon and licenses
     mkdir -p .build/staging/icons
     cp modern/assets/Digital.icns .build/staging/icons/ 2>/dev/null || true

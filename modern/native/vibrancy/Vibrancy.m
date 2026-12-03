@@ -6,28 +6,17 @@
  *
  * Threading: AppKit requires NSWindow / NSView / NSVisualEffectView to be
  * touched only on the AppKit main thread. Swing's EDT is *not* the AppKit
- * main thread, so every public entry point in this file dispatches its
- * AppKit work to the main queue via dispatch_sync. dispatch_sync is used
- * (not async) so the JVM-side caller can read back the synchronous result
- * (e.g. the create handle) and so the effect view is fully created before
- * the call returns. The function guards against the deadlock that would
- * happen if the calling thread *is* the main thread.
+ * main thread, and calling dispatch_sync from the EDT while AppKit is in a
+ * live window resize deadlocks macOS. Every public entry point therefore
+ * dispatches its AppKit work asynchronously onto the serial main queue via
+ * dispatch_async, which preserves FIFO ordering across attach/set_frame/detach
+ * without ever blocking the EDT.
  */
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <pthread.h>
 #import <dispatch/dispatch.h>
 #import "Vibrancy.h"
-
-/* Run the given block on the AppKit main thread, synchronously. No-op if
- * we are already on the main thread. */
-static void DVRunOnMainQueue(dispatch_block_t block) {
-    if (pthread_main_np() != 0) {
-        block();
-        return;
-    }
-    dispatch_sync(dispatch_get_main_queue(), block);
-}
 
 static void DVRunAsyncOnMainQueue(dispatch_block_t block) {
     if (pthread_main_np() != 0) {
@@ -128,15 +117,16 @@ int dv_vibrancy_has_glass(void) {
 
 DVHandle dv_vibrancy_attach(void *hostWindowHandle, int style, double cornerRadius) {
     if (hostWindowHandle == NULL) return NULL;
+    struct DVHandleImpl *h = (struct DVHandleImpl *)calloc(1, sizeof(*h));
+    if (h == NULL) return NULL;
     NSWindow *host = (__bridge NSWindow *)hostWindowHandle;
-    __block DVHandle out = NULL;
-    DVRunOnMainQueue(^{
+    DVRunAsyncOnMainQueue(^{
         @autoreleasepool {
             NSView *content = [host contentView];
             if (content == nil) return;
+            NSView *container = [content superview];
+            if (container == nil) return;
 
-            struct DVHandleImpl *h = (struct DVHandleImpl *)calloc(1, sizeof(*h));
-            if (h == NULL) return;
             h->hostWindow = host;
 
             Class glassCls = DVGlassEffectViewClass();
@@ -145,11 +135,11 @@ DVHandle dv_vibrancy_attach(void *hostWindowHandle, int style, double cornerRadi
                 /* macOS 26+: NSGlassEffectView IS the Liquid Glass look. The
                  * class is private, so we use KVC for cornerRadius. */
                 effectView = [[glassCls alloc] initWithFrame:content.bounds];
-                if (effectView == nil) { free(h); return; }
+                if (effectView == nil) { h->hostWindow = nil; return; }
                 h->isGlass = YES;
             } else {
                 effectView = [[NSVisualEffectView alloc] initWithFrame:content.bounds];
-                if (effectView == nil) { free(h); return; }
+                if (effectView == nil) { h->hostWindow = nil; return; }
                 DVSetMaterialByValue((NSVisualEffectView *)effectView,
                                      (long)DVStyleToMaterial(style));
                 [(NSVisualEffectView *)effectView setState:NSVisualEffectStateFollowsWindowActiveState];
@@ -157,24 +147,19 @@ DVHandle dv_vibrancy_attach(void *hostWindowHandle, int style, double cornerRadi
                 h->isGlass = NO;
             }
             h->effectView = effectView;
-            [effectView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
             DVApplyCornerRadius(effectView, h->isGlass, cornerRadius);
 
             /* A child of the AWT view composites ABOVE Java2D, even when
              * positioned NSWindowBelow. Use a sibling behind the entire
              * AWT view so sidebar text and controls remain sharp. */
-            NSView *container = [content superview];
-            if (container == nil) { free(h); return; }
             [effectView setAutoresizingMask:NSViewNotSizable];
             [effectView setHidden:YES];
             [container addSubview:effectView
                        positioned:NSWindowBelow
                        relativeTo:content];
-
-            out = (DVHandle)h;
         }
     });
-    return out;
+    return (DVHandle)h;
 }
 
 void dv_vibrancy_set_frame(DVHandle handle, double x, double y, double w, double h) {
@@ -277,10 +262,7 @@ void dv_vibrancy_detach(DVHandle handle) {
             }
             impl->effectView = nil;
             impl->hostWindow = nil;
+            free(impl);
         }
     });
-    /* impl was calloc'd and is not referenced after detach; freeing on the
-     * calling thread keeps JNA from observing a use-after-free if AppKit
-     * tears the view down on the main thread slightly later. */
-    free(impl);
 }

@@ -250,7 +250,12 @@ public class ElementLibrary implements Iterable<ElementLibrary.ElementContainer>
         custom = new ElementLibraryFolder(root, Lang.get("menu_custom"));
 
         File libPath = Settings.getInstance().get(Keys.SETTINGS_LIBRARY_PATH);
-        if (libPath != null && libPath.exists())
+        if (libPath == null || libPath.getPath().isEmpty() || !libPath.isDirectory()) {
+            File bundledLib = getLibPath();
+            if (bundledLib != null && bundledLib.isDirectory())
+                libPath = bundledLib;
+        }
+        if (libPath != null && libPath.isDirectory())
             new ElementLibraryFolder(root, Lang.get("menu_library")).scanFolder(libPath, true);
 
         populateNodeMap();

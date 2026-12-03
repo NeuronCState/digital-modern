@@ -279,6 +279,7 @@ public final class Vibrancy {
         int     lastY = Integer.MIN_VALUE;
         int     lastWidth = -1;
         int     lastHeight = -1;
+        int     lastActive = -1;
         boolean hidden = true;
         boolean windowTransparent;
         java.awt.event.ComponentListener componentListener;
@@ -311,11 +312,17 @@ public final class Vibrancy {
 
         a.windowEventListener = new WindowAdapter() {
             @Override public void windowActivated(WindowEvent e)   {
-                if (a.handle != null) DYLIB.dv_vibrancy_set_active(a.handle, 1);
+                if (a.handle != null && a.lastActive != 1) {
+                    DYLIB.dv_vibrancy_set_active(a.handle, 1);
+                    a.lastActive = 1;
+                }
                 sync(panel, a);
             }
             @Override public void windowDeactivated(WindowEvent e) {
-                if (a.handle != null) DYLIB.dv_vibrancy_set_active(a.handle, 0);
+                if (a.handle != null && a.lastActive != 0) {
+                    DYLIB.dv_vibrancy_set_active(a.handle, 0);
+                    a.lastActive = 0;
+                }
             }
             @Override public void windowClosing(WindowEvent e)    { detach(panel); }
         };
@@ -371,6 +378,7 @@ public final class Vibrancy {
                 a.lastY = Integer.MIN_VALUE;
                 a.lastWidth = -1;
                 a.lastHeight = -1;
+                a.lastActive = -1;
             }
             if (x != a.lastX || y != a.lastY
                     || b.width != a.lastWidth || b.height != a.lastHeight) {
@@ -384,7 +392,11 @@ public final class Vibrancy {
                 DYLIB.dv_vibrancy_set_hidden(a.handle, 0);
                 a.hidden = false;
             }
-            DYLIB.dv_vibrancy_set_active(a.handle, window.isActive() ? 1 : 0);
+            int active = window.isActive() ? 1 : 0;
+            if (active != a.lastActive) {
+                DYLIB.dv_vibrancy_set_active(a.handle, active);
+                a.lastActive = active;
+            }
         } catch (Throwable t) {
             // The native view may have been destroyed by the system. Clear
             // the handle so a future sync recreates it.

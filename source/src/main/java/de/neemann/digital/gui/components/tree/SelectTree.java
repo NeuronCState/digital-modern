@@ -164,8 +164,28 @@ public class SelectTree extends JTree {
             while (storedExpanded.hasMoreElements())
                 expandPath(storedExpanded.nextElement());
             storedExpanded = null;
+        } else if (newModel.isFiltered()) {
+            suppressTreeAnimation = true;
+            try {
+                expandAllFiltered(newModel, new TreePath(newModel.getRoot()));
+            } finally {
+                suppressTreeAnimation = false;
+            }
         } else
             expandPath(new TreePath(newModel.getFirstLeafParent().getPath()));
+    }
+
+    private void expandAllFiltered(LibraryTreeModel model, TreePath path) {
+        Object node = path.getLastPathComponent();
+        int count = model.getChildCount(node);
+        for (int i = 0; i < count; i++) {
+            Object child = model.getChild(node, i);
+            if (!model.isLeaf(child)) {
+                TreePath childPath = path.pathByAddingChild(child);
+                expandPath(childPath);
+                expandAllFiltered(model, childPath);
+            }
+        }
     }
 
     /**
@@ -340,8 +360,10 @@ public class SelectTree extends JTree {
         int revealedHeight = (int) Math.round(childrenHeight * revealed);
         int childLift = (int) Math.round(-Math.min(10, childrenHeight) * (1.0 - revealed));
 
-        g.setColor(getBackground());
-        g.fillRect(0, 0, width, height);
+        if (isOpaque()) {
+            g.setColor(getBackground());
+            g.fillRect(0, 0, width, height);
+        }
 
         Shape originalClip = g.getClip();
         g.clip(new Rectangle(0, parentBottom, width, revealedHeight));
