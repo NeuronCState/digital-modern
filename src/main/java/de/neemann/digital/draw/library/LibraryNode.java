@@ -11,6 +11,7 @@ import de.neemann.digital.core.element.ElementTypeDescription;
 import de.neemann.digital.core.element.Keys;
 import de.neemann.digital.draw.elements.Circuit;
 import de.neemann.digital.draw.elements.VisualElement;
+import de.neemann.digital.draw.graphics.ColorScheme;
 import de.neemann.digital.draw.shapes.ShapeFactory;
 import de.neemann.digital.gui.Settings;
 import de.neemann.digital.lang.Lang;
@@ -40,6 +41,7 @@ public class LibraryNode implements Iterable<LibraryNode> {
     private ElementTypeDescription description;
     private String toolTipText;
     private ImageIcon icon;
+    private ColorScheme iconColorScheme;
     private ElementLibrary library;
     private LibraryNode parent;
     private boolean unique;
@@ -287,11 +289,14 @@ public class LibraryNode implements Iterable<LibraryNode> {
      */
     public Icon getIconOrNull(ShapeFactory shapeFactory) {
         if (unique) {
-            if (icon == null && description != null)
+            ColorScheme currentScheme = ColorScheme.getSelected();
+            if ((icon == null || iconColorScheme != currentScheme) && description != null) {
                 icon = setWideShapeFlagTo(
                         new VisualElement(description.getName())
                                 .setShapeFactory(shapeFactory)
                 ).createIcon(75);
+                iconColorScheme = currentScheme;
+            }
             return icon;
         } else
             return ICON_NOT_UNIQUE;
@@ -363,6 +368,7 @@ public class LibraryNode implements Iterable<LibraryNode> {
         description = null;
         toolTipText = null;
         icon = null;
+        iconColorScheme = null;
         library.fireLibraryChanged(this);
     }
 

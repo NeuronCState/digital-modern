@@ -325,6 +325,8 @@ public final class ModernUI {
         } else if (component instanceof JLabel label
                 && Boolean.TRUE.equals(label.getClientProperty("modern.muted"))) {
             label.setForeground(muted);
+        } else if (component instanceof JTree tree) {
+            tree.repaint();
         } else if (component instanceof CircuitComponent canvas) {
             canvas.graphicHasChanged();
         }
@@ -747,6 +749,7 @@ public final class ModernUI {
         JPanel heading = new JPanel(new BorderLayout(0, 14));
         heading.setOpaque(false);
         JLabel title = new JLabel(words("组件库", "Components"));
+        title.putClientProperty("modern.brand", true);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 14f));
         title.setForeground(ink);
         heading.add(title, BorderLayout.NORTH);

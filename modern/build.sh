@@ -191,6 +191,7 @@ cmd_jar() {
         src/main/java/de/neemann/digital/gui/components/table/ExpressionComponent.java \
         src/main/java/de/neemann/digital/gui/components/karnaugh/KarnaughMapComponent.java \
         src/main/java/de/neemann/digital/draw/library/ElementLibrary.java \
+        src/main/java/de/neemann/digital/draw/library/LibraryNode.java \
         src/main/java/de/neemann/digital/draw/shapes/InputShape.java \
         src/main/java/de/neemann/digital/draw/graphics/ColorScheme.java \
         src/main/java/de/neemann/digital/draw/graphics/GraphicSwing.java \
