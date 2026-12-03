@@ -8,6 +8,8 @@ package de.neemann.digital.gui.components.data;
 import de.neemann.digital.core.SyncAccess;
 import de.neemann.digital.data.DataPlotter;
 import de.neemann.digital.data.ValueTable;
+import de.neemann.digital.draw.graphics.ColorKey;
+import de.neemann.digital.draw.graphics.ColorScheme;
 import de.neemann.digital.draw.graphics.GraphicSwing;
 
 import javax.swing.*;
@@ -33,7 +35,17 @@ public class GraphComponent extends JComponent {
     GraphComponent(ValueTable dataSet, SyncAccess modelSync) {
         plotter = new DataPlotter(dataSet, modelSync);
         addMouseWheelListener(e -> {
-            double f = Math.pow(0.9, e.getWheelRotation());
+            // See CircuitComponent: preciseWheelRotation carries the
+            // macOS trackpad pinch delta; a mouse wheel reports the
+            // same magnitude as a non-zero int in wheelRotation.
+            final double f;
+            if (e.isMetaDown() || e.getWheelRotation() == 0) {
+                double notches = e.getPreciseWheelRotation();
+                if (notches == 0) notches = e.getWheelRotation();
+                f = Math.pow(0.95, notches);
+            } else {
+                f = Math.pow(0.95, e.getWheelRotation());
+            }
             scale(f, e.getX());
         });
 
@@ -71,7 +83,8 @@ public class GraphComponent extends JComponent {
     @Override
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g;
-        g.setColor(Color.WHITE);
+        de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
+        g.setColor(ColorScheme.getSelected().getColor(ColorKey.BACKGROUND));
         g.fillRect(0, 0, getWidth(), getHeight());
 
         plotter.drawTo(new GraphicSwing(g2), null);

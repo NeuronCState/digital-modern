@@ -77,9 +77,13 @@ public final class SaveAsHelper {
             repeat = false;
             if (fc.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) {
 
-                final File selectedFile = checkSuffix(fc.getSelectedFile(), suffix);
+                final File rawSelected = fc.getSelectedFile();
+                final File selectedFile = checkSuffix(rawSelected, suffix);
+                boolean alreadyConfirmed = fc instanceof de.neemann.gui.MyFileChooser
+                        && ((de.neemann.gui.MyFileChooser) fc).isNativeOverwriteConfirmed()
+                        && selectedFile.equals(rawSelected);
 
-                if (selectedFile.exists()) {
+                if (selectedFile.exists() && !alreadyConfirmed) {
                     Object[] options = {Lang.get("btn_overwrite"), Lang.get("btn_newName")};
                     int res = JOptionPane.showOptionDialog(parent,
                             Lang.get("msg_fileExists", selectedFile.getName()),

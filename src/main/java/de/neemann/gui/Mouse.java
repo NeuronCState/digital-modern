@@ -35,7 +35,7 @@ public interface Mouse {
 
                 @Override
                 public boolean isClickModifier(MouseEvent e) {
-                    return e.isShiftDown();
+                    return e.isShiftDown() || e.isMetaDown();
                 }
             };
         else
@@ -52,7 +52,7 @@ public interface Mouse {
 
                 @Override
                 public boolean isClickModifier(MouseEvent e) {
-                    return e.isControlDown();
+                    return e.isControlDown() || (Screen.isMac() && e.isMetaDown());
                 }
             };
     }

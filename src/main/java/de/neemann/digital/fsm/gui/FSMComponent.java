@@ -38,6 +38,8 @@ public class FSMComponent extends JComponent {
             .setComboBoxValues(50, 70, 90);
     private static final String DEL_ACTION = "myDelAction";
     private static final int MIN_NEW_TRANS_DIST = 10;
+    private static final double MIN_SCALE = 0.05;
+    private static final double MAX_SCALE = 20.0;
 
     private final Mouse mouse = Mouse.getMouse();
 
@@ -55,13 +57,37 @@ public class FSMComponent extends JComponent {
      */
     FSMComponent() {
         addMouseWheelListener(e -> {
-            Vector pos = getPosVector(e);
-            double f = Math.pow(0.9, e.getWheelRotation());
-            transform.translate(pos.x, pos.y);
-            transform.scale(f, f);
-            transform.translate(-pos.x, -pos.y);
-            isManualScale = true;
-            repaint();
+            if (!e.isMetaDown() && !e.isControlDown()
+                    && de.neemann.gui.Screen.isMac() && e.getWheelRotation() == 0) {
+                double scroll = e.getPreciseWheelRotation();
+                if (scroll != 0) {
+                    double s = transform.getScaleX();
+                    double step = -scroll * 24.0 / s;
+                    if (e.isShiftDown())
+                        transform.translate(step, 0);
+                    else
+                        transform.translate(0, step);
+                    isManualScale = true;
+                    repaint();
+                }
+                return;
+            }
+            final double f;
+            if (e.isMetaDown() || e.isControlDown() || e.getWheelRotation() == 0) {
+                double notches = e.getPreciseWheelRotation();
+                if (notches == 0) notches = e.getWheelRotation();
+                f = Math.pow(0.95, notches);
+            } else {
+                f = Math.pow(0.95, e.getWheelRotation());
+            }
+            if (scalingValid(f)) {
+                Vector pos = getPosVector(e);
+                transform.translate(pos.x, pos.y);
+                transform.scale(f, f);
+                transform.translate(-pos.x, -pos.y);
+                isManualScale = true;
+                repaint();
+            }
         });
 
         MouseAdapter mouseListener = new MouseAdapter() {
@@ -153,6 +179,7 @@ public class FSMComponent extends JComponent {
         ToolTipAction deleteAction = new ToolTipAction(Lang.get("menu_delete"), ICON_DELETE) {
             @Override
             public void actionPerformed(ActionEvent actionEvent) {
+                if (fsm == null || lastMousePos == null) return;
                 MouseMovable element = fsm.getMovable(lastMousePos);
                 if (element instanceof State) {
                     fsm.remove((State) element);
@@ -298,13 +325,23 @@ public class FSMComponent extends JComponent {
      *
      * @param f factor to scale
      */
+    private boolean scalingValid(double f) {
+        if (transform.getScaleX() > MAX_SCALE && f > 1)
+            return false;
+        if (transform.getScaleX() < MIN_SCALE && f < 1)
+            return false;
+        return true;
+    }
+
     void scaleCircuit(double f) {
-        Vector dif = getPosVector(getWidth() / 2, getHeight() / 2);
-        transform.translate(dif.x, dif.y);
-        transform.scale(f, f);
-        transform.translate(-dif.x, -dif.y);
-        isManualScale = true;
-        repaint();
+        if (scalingValid(f)) {
+            Vector dif = getPosVector(getWidth() / 2, getHeight() / 2);
+            transform.translate(dif.x, dif.y);
+            transform.scale(f, f);
+            transform.translate(-dif.x, -dif.y);
+            isManualScale = true;
+            repaint();
+        }
     }
 
     /**
@@ -322,15 +359,13 @@ public class FSMComponent extends JComponent {
         graphics.fillRect(0, 0, getWidth(), getHeight());
 
         Graphics2D gr2 = (Graphics2D) graphics;
-        gr2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        gr2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        gr2.setRenderingHint(RenderingHints.KEY_ALPHA_INTERPOLATION, RenderingHints.VALUE_ALPHA_INTERPOLATION_QUALITY);
+        de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(gr2);
 
         gr2.transform(transform);
         GraphicSwing gr = new GraphicSwing(gr2, 1);
         fsm.drawTo(gr);
 
-        if (newTransitionFromState != null) {
+        if (newTransitionFromState != null && lastMousePos != null) {
             final Vector dif = lastMousePos.sub(newTransitionStartPos);
             int max = Math.max(Math.abs(dif.x), Math.abs(dif.y));
             if (max > MIN_NEW_TRANS_DIST) {
