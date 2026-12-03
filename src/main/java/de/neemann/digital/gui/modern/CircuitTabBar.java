@@ -53,7 +53,9 @@ public final class CircuitTabBar extends JPanel {
         add(scroll, BorderLayout.CENTER);
 
         JButton addBtn = new JButton(ModernUI.icon("plus", 16));
-        addBtn.setToolTipText(ModernUI.words("新建标签页 (⌘T)", "New Tab (⌘T)"));
+        addBtn.setToolTipText(ModernUI.words(
+                "新建标签页 (" + ModernUI.shortcutHint("T") + ")",
+                "New Tab (" + ModernUI.shortcutHint("T") + ")"));
         addBtn.setFocusable(false);
         addBtn.setContentAreaFilled(false);
         addBtn.setBorder(new EmptyBorder(4, 10, 4, 10));

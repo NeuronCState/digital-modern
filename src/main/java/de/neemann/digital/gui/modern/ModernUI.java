@@ -89,11 +89,13 @@ public final class ModernUI {
     public static void install() {
         if (installed) return;
         installed = true;
-        System.setProperty("awt.useSystemAAFontSettings", "on");
+        System.setProperty("awt.useSystemAAFontSettings", SystemInfo.isWindows ? "lcd" : "on");
         System.setProperty("swing.aatext", "true");
         if (SystemInfo.isMacOS) {
             System.setProperty("apple.laf.useScreenMenuBar", "true");
             System.setProperty("apple.awt.application.name", "Digital");
+        } else if (SystemInfo.isWindows) {
+            System.setProperty("flatlaf.useWindowDecorations", "true");
         }
         applyAppearance(detectSystemDarkAppearance());
         UIManager.put("defaultFont", pickPlatformUIFont());
@@ -158,22 +160,35 @@ public final class ModernUI {
         boolean zh = Locale.getDefault().getLanguage().equals("zh");
         String[] candidates;
         if (SystemInfo.isWindows) {
-            candidates = zh
-                    ? new String[]{"Microsoft YaHei UI", "Segoe UI", "SansSerif"}
-                    : new String[]{"Segoe UI", "Microsoft YaHei UI", "SansSerif"};
+            // Always prefer Microsoft YaHei UI / 微软雅黑 on Windows so CJK text
+            // renders smoothly instead of falling back to jagged SimSun (宋体).
+            // Check both English and localized font family names because Chinese
+            // Windows reports "微软雅黑" under the default Locale.
+            candidates = new String[]{"Microsoft YaHei UI", "微软雅黑 UI", "Microsoft YaHei", "微软雅黑", "Segoe UI", "SansSerif"};
         } else {
             candidates = zh
                     ? new String[]{"Noto Sans CJK SC", "WenQuanYi Micro Hei", "Inter", "Ubuntu", "SansSerif"}
                     : new String[]{"Inter", "Ubuntu", "Noto Sans", "DejaVu Sans", "SansSerif"};
         }
-        String[] available = GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames();
+        GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        String[] localNames = ge.getAvailableFontFamilyNames();
+        String[] enNames = ge.getAvailableFontFamilyNames(Locale.ENGLISH);
         for (String name : candidates) {
-            for (String avail : available) {
+            for (String avail : localNames) {
+                if (avail.equalsIgnoreCase(name))
+                    return new Font(avail, Font.PLAIN, 13);
+            }
+            for (String avail : enNames) {
                 if (avail.equalsIgnoreCase(name))
                     return new Font(avail, Font.PLAIN, 13);
             }
         }
         return new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+    }
+
+    /** Platform-appropriate primary shortcut hint (e.g. ⌘K on macOS, Ctrl+K on Windows/Linux). */
+    public static String shortcutHint(String key) {
+        return SystemInfo.isMacOS ? ("\u2318" + key) : ("Ctrl+" + key);
     }
 
     /**
@@ -265,6 +280,7 @@ public final class ModernUI {
     }
 
     private static void applyPaletteDefaults() {
+        UIManager.put("defaultFont", pickPlatformUIFont());
         UIManager.put("Panel.background", surface);
         UIManager.put("Label.foreground", ink);
         UIManager.put("Component.borderColor", border);
@@ -272,9 +288,22 @@ public final class ModernUI {
         UIManager.put("Tree.selectionBackground", selection);
         UIManager.put("Tree.selectionForeground", ink);
         UIManager.put("ToolTip.background", tooltip);
+        // Eliminate light 1px top hairline border on Windows dark mode title bars
+        UIManager.put("TitlePane.background", toolbar);
+        UIManager.put("TitlePane.inactiveBackground", toolbar);
+        UIManager.put("TitlePane.foreground", ink);
+        UIManager.put("TitlePane.inactiveForeground", muted);
+        UIManager.put("TitlePane.unifiedBackground", true);
+        UIManager.put("TitlePane.borderColor", darkAppearance ? toolbar : border);
+        UIManager.put("RootPane.activeBorderColor", border);
+        UIManager.put("RootPane.inactiveBorderColor", darkAppearance ? toolbar : border);
     }
 
     private static void refreshAppearance(Component component) {
+        if (component instanceof JRootPane root && SystemInfo.isWindows) {
+            root.putClientProperty("JRootPane.titleBarBackground", toolbar);
+            root.putClientProperty("JRootPane.titleBarForeground", ink);
+        }
         if (component instanceof JToolBar bar) {
             bar.setBackground(toolbar);
             for (Component child : bar.getComponents()) styleToolbarChild(child);
@@ -513,6 +542,9 @@ public final class ModernUI {
             frame.getRootPane().putClientProperty("apple.awt.transparentTitleBar", false);
             frame.getRootPane().putClientProperty("apple.awt.windowTitleVisible", true);
             frame.getRootPane().putClientProperty("apple.awt.fullWindowContent", false);
+        } else if (SystemInfo.isWindows && frame.getRootPane() != null) {
+            frame.getRootPane().putClientProperty("JRootPane.titleBarBackground", toolbar);
+            frame.getRootPane().putClientProperty("JRootPane.titleBarForeground", ink);
         }
         boolean nativeVibrancy = Vibrancy.isAvailable();
         if (nativeVibrancy) {
@@ -653,18 +685,30 @@ public final class ModernUI {
             AbstractButton b = (AbstractButton) c;
             b.setUI(new MotionButtonUI());
             boolean touch = isTouchMode();
+            boolean primary = Boolean.TRUE.equals(b.getClientProperty("modern.primary"));
             int vPad = touch ? 10 : 8;
-            int hPad = touch ? 11 : 9;
+            int hPad = primary ? (touch ? 16 : 14) : (touch ? 11 : 9);
             b.setMargin(new Insets(vPad, hPad, vPad, hPad));
             b.setBorder(new EmptyBorder(vPad, hPad, vPad, hPad));
-            boolean primary = Boolean.TRUE.equals(b.getClientProperty("modern.primary"));
+            b.setIconTextGap(6);
             b.setForeground(primary ? primaryText() : ink);
             b.setOpaque(false);
             b.setContentAreaFilled(false);
             b.setRolloverEnabled(true);
             b.setFocusPainted(false);
-            int width = primary ? (touch ? 116 : 108) : (touch ? 44 : 38);
             int height = touch ? 42 : 36;
+            int width;
+            if (primary) {
+                // Compute width dynamically from actual text + icon metrics so
+                // labels like "启动仿真" / "停止仿真" never truncate with ellipsis.
+                b.setPreferredSize(null);
+                b.setMinimumSize(null);
+                b.setMaximumSize(null);
+                Dimension natural = b.getPreferredSize();
+                width = Math.max(touch ? 132 : 122, natural.width + 8);
+            } else {
+                width = touch ? 44 : 38;
+            }
             b.setPreferredSize(new Dimension(width, height));
             b.setMinimumSize(new Dimension(width, height));
             b.setMaximumSize(new Dimension(width, height));
@@ -689,7 +733,7 @@ public final class ModernUI {
         panel.setBackground(sidebarBackground);
         field.setOpaque(false);
         search.setBorder(UIManager.getBorder("TextField.border"));
-        search.putClientProperty("JTextField.placeholderText", words("搜索组件… (⌘K)", "Search components…"));
+        search.putClientProperty("JTextField.placeholderText", words("搜索组件… (" + shortcutHint("K") + ")", "Search components… (" + shortcutHint("K") + ")"));
         search.putClientProperty("JTextField.leadingIcon", icon("search"));
         search.getAccessibleContext().setAccessibleName(words("搜索组件", "Search components"));
         search.setPreferredSize(new Dimension(160, 36));

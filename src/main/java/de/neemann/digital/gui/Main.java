@@ -313,7 +313,9 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             if (inspectorPanel != null) inspectorPanel.refresh();
         });
         inspectorToggleButton = new JToggleButton(de.neemann.digital.gui.modern.ModernUI.icon("panel-right"), false);
-        inspectorToggleButton.setToolTipText(de.neemann.digital.gui.modern.ModernUI.words("属性检查器 (⌘I)", "Inspector (⌘I)"));
+        inspectorToggleButton.setToolTipText(de.neemann.digital.gui.modern.ModernUI.words(
+                "属性检查器 (" + de.neemann.digital.gui.modern.ModernUI.shortcutHint("I") + ")",
+                "Inspector (" + de.neemann.digital.gui.modern.ModernUI.shortcutHint("I") + ")"));
         inspectorToggleButton.getAccessibleContext().setAccessibleName(de.neemann.digital.gui.modern.ModernUI.words("属性检查器", "Inspector"));
         inspectorToggleButton.addActionListener(e -> setInspectorVisible(inspectorToggleButton.isSelected()));
 
@@ -488,7 +490,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             de.neemann.digital.gui.modern.ModernUI.setSidebarVisible(modernSplit, treeCheckBox.isSelected());
         });
         JButton sidebarButton = new JButton(de.neemann.digital.gui.modern.ModernUI.icon("panel-left"));
-        sidebarButton.setToolTipText(Lang.get("menu_treeSelect") + " · ⌘B / F5");
+        sidebarButton.setToolTipText(Lang.get("menu_treeSelect") + " · " + de.neemann.digital.gui.modern.ModernUI.shortcutHint("B") + " / F5");
         sidebarButton.getAccessibleContext().setAccessibleName(Lang.get("menu_treeSelect"));
         sidebarButton.addActionListener(e -> treeCheckBox.doClick());
         toolBar.add(sidebarButton, 0);
@@ -1350,6 +1352,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         if (simulationButton != null) {
             simulationButton.setText(Lang.get(running ? "menu_element" : "menu_run"));
             simulationButton.setToolTipText(Lang.get(running ? "menu_element_tt" : "menu_run_tt"));
+            de.neemann.digital.gui.modern.ModernUI.styleToolbarChild(simulationButton);
+            simulationButton.revalidate();
         }
     }
 
