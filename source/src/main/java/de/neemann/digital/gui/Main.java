@@ -156,9 +156,20 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
     private RunModelState runModelState;
     private State runModelMicroState;
     private ToolTipAction simulationToggleAction;
+    private ToolTipAction editSettingsAction;
     private JButton simulationButton;
     private JComponent componentOnPane;
     private LibraryTreeModel treeModel;
+    private JTextField sidebarSearchField;
+    private JCheckBoxMenuItem sidebarTreeCheckBox;
+    private de.neemann.digital.gui.modern.InlineFindBar inlineFindBar;
+    private de.neemann.digital.gui.modern.ModernInspectorPanel inspectorPanel;
+    private JSplitPane rightInspectorSplit;
+    private JToggleButton inspectorToggleButton;
+    private de.neemann.digital.gui.modern.CircuitTabBar tabBar;
+    private final ArrayList<CircuitTab> tabs = new ArrayList<>();
+    private int activeTabIndex = 0;
+    private javax.swing.Timer autoSaveTimer;
 
     /**
      * Creates a new instance
@@ -274,6 +285,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
+                if (autoSaveTimer != null) autoSaveTimer.stop();
+                for (CircuitTab t : tabs) t.autoSave.clearDraft();
                 clearModelDescription(); // stop model timer if running
                 timerExecutor.shutdown();
                 library.removeListener(librarySelector);
@@ -285,8 +298,28 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             }
         });
 
-        de.neemann.digital.gui.modern.ModernUI.decorate(this, toolBar, statusLabel);
+        tabs.add(new CircuitTab(circuitComponent.getUndoManager(), filename, baseFilename));
+        tabBar = new de.neemann.digital.gui.modern.CircuitTabBar(
+                this::switchToTab,
+                this::closeTab,
+                this::newEmptyTab);
+        tabBar.setTabs(tabs, activeTabIndex);
+
+        inlineFindBar = new de.neemann.digital.gui.modern.InlineFindBar(circuitComponent);
+        inspectorPanel = new de.neemann.digital.gui.modern.ModernInspectorPanel(circuitComponent, library);
+        circuitComponent.addSelectionListener(() -> {
+            if (inspectorPanel != null) inspectorPanel.refresh();
+        });
+        inspectorToggleButton = new JToggleButton(de.neemann.digital.gui.modern.ModernUI.icon("panel-right"), false);
+        inspectorToggleButton.setToolTipText(de.neemann.digital.gui.modern.ModernUI.words("属性检查器 (⌘I)", "Inspector (⌘I)"));
+        inspectorToggleButton.getAccessibleContext().setAccessibleName(de.neemann.digital.gui.modern.ModernUI.words("属性检查器", "Inspector"));
+        inspectorToggleButton.addActionListener(e -> setInspectorVisible(inspectorToggleButton.isSelected()));
+
+        de.neemann.digital.gui.modern.ModernUI.decorate(this, toolBar, statusLabel, editSettingsAction, inspectorToggleButton);
         getContentPane().add(toolBar, BorderLayout.NORTH);
+
+        installModernShortcutsAndDropTarget();
+        startAutoSaveTimer();
 
         new ToolTipAction("insertLast") {
             @Override
@@ -411,6 +444,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         }.setToolTip(Lang.get("menu_viewHelp_tt"));
 
         JCheckBoxMenuItem treeCheckBox = new JCheckBoxMenuItem(Lang.get("menu_treeSelect"));
+        sidebarTreeCheckBox = treeCheckBox;
         treeCheckBox.setToolTipText(Lang.get("menu_treeSelect_tt"));
         treeCheckBox.addActionListener(actionEvent -> {
             if (modernSplit == null) {
@@ -421,8 +455,23 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 treeModel = new LibraryTreeModel(library);
                 modernSplit.setLeftComponent(createTreeComponent());
                 getContentPane().remove(statusLabel);
-                modernSplit.setRightComponent(de.neemann.digital.gui.modern.ModernUI
-                        .createCanvasWorkspace(circuitScrollPanel, statusLabel));
+
+                JPanel centerArea = new JPanel(new BorderLayout());
+                centerArea.setOpaque(false);
+                if (tabBar != null) centerArea.add(tabBar, BorderLayout.NORTH);
+                centerArea.add(de.neemann.digital.gui.modern.ModernUI
+                        .createCanvasWorkspace(circuitScrollPanel, statusLabel, inlineFindBar), BorderLayout.CENTER);
+
+                rightInspectorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, centerArea, inspectorPanel);
+                rightInspectorSplit.setContinuousLayout(true);
+                rightInspectorSplit.setBorder(BorderFactory.createEmptyBorder());
+                rightInspectorSplit.setOpaque(false);
+                rightInspectorSplit.setDividerSize(1);
+                rightInspectorSplit.setResizeWeight(1.0);
+                inspectorPanel.setVisible(false);
+                rightInspectorSplit.setDividerSize(0);
+
+                modernSplit.setRightComponent(rightInspectorSplit);
                 modernSplit.setContinuousLayout(true);
                 modernSplit.setBorder(BorderFactory.createEmptyBorder());
                 modernSplit.setOpaque(false);
@@ -437,7 +486,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             de.neemann.digital.gui.modern.ModernUI.setSidebarVisible(modernSplit, treeCheckBox.isSelected());
         });
         JButton sidebarButton = new JButton(de.neemann.digital.gui.modern.ModernUI.icon("panel-left"));
-        sidebarButton.setToolTipText(Lang.get("menu_treeSelect") + " · F5");
+        sidebarButton.setToolTipText(Lang.get("menu_treeSelect") + " · ⌘B / F5");
         sidebarButton.getAccessibleContext().setAccessibleName(Lang.get("menu_treeSelect"));
         sidebarButton.addActionListener(e -> treeCheckBox.doClick());
         toolBar.add(sidebarButton, 0);
@@ -497,6 +546,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         JPanel panel = new JPanel(new BorderLayout());
         JPanel field = new JPanel(new BorderLayout());
         JTextField textField = new JTextField();
+        sidebarSearchField = textField;
         field.add(textField);
         JButton clearButton = new JButton(new AbstractAction("\u2717") {
             @Override
@@ -510,6 +560,19 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
 
         textField.setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
         SelectTree tree = new SelectTree(treeModel, circuitComponent, shapeFactory, insertHistory);
+        textField.addActionListener(e -> {
+            if (tree.pickFirstLeaf()) {
+                circuitComponent.requestFocusInWindow();
+            }
+        });
+        textField.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "clearOrFocusCanvas");
+        textField.getActionMap().put("clearOrFocusCanvas", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (!textField.getText().isEmpty()) textField.setText("");
+                else circuitComponent.requestFocusInWindow();
+            }
+        });
         textField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent documentEvent) {
@@ -905,6 +968,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 }
             }
         }.setToolTip(Lang.get("menu_editSettings_tt"));
+        editSettingsAction = editSettings;
 
 
         ToolTipAction actualToDefault = new ToolTipAction(Lang.get("menu_actualToDefault")) {
@@ -973,11 +1037,16 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         ToolTipAction find = new ToolTipAction(Lang.get("menu_find")) {
             @Override
             public void actionPerformed(ActionEvent actionEvent) {
-                String search = showInputDialog(Main.this, Lang.get("menu_find"));
-                if (search != null && !search.isEmpty()) {
-                    ArrayList<VisualElement> found = getCircuitComponent().getCircuit().findElements(search);
-                    getCircuitComponent().removeHighLighted();
-                    getCircuitComponent().addHighLighted(found);
+                if (inlineFindBar != null) {
+                    inlineFindBar.openBar();
+                } else {
+                    String search = showInputDialog(Main.this, Lang.get("menu_find"));
+                    if (search != null && !search.isEmpty()) {
+                        ArrayList<VisualElement> found = getCircuitComponent().getCircuit().findElements(search);
+                        getCircuitComponent().removeHighLighted();
+                        getCircuitComponent().addHighLighted(found);
+                        if (!found.isEmpty()) getCircuitComponent().centerOn(found.get(0));
+                    }
                 }
             }
         }.setAcceleratorCTRLplus('F').enableAcceleratorIn(getCircuitComponent()).setToolTip(Lang.get("menu_find_tt"));
@@ -1739,7 +1808,14 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
 
     @Override
     public boolean isStateChanged() {
-        return circuitComponent.isModified();
+        if (circuitComponent.isModified()) return true;
+        for (int i = 0; i < tabs.size(); i++) {
+            if (tabs.get(i).undoManager.isModified()) {
+                switchToTab(i);
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -1791,6 +1867,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             circuitComponent.save(filename);
             ensureModelIsStopped();
             setFilename(filename, toPrefs);
+            CircuitTab cur = getActiveTab();
+            if (cur != null) cur.autoSave.clearDraft();
 
             library.invalidateElement(filename);
 
@@ -1820,6 +1898,287 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         } else {
             setTitle(prefix + Lang.get("digital"));
         }
+        CircuitTab cur = getActiveTab();
+        if (cur != null) {
+            cur.filename = this.filename;
+            cur.baseFilename = this.baseFilename;
+        }
+        refreshTabBar();
+    }
+
+    private CircuitTab getActiveTab() {
+        if (activeTabIndex >= 0 && activeTabIndex < tabs.size())
+            return tabs.get(activeTabIndex);
+        return null;
+    }
+
+    private void refreshTabBar() {
+        if (tabBar != null && !tabs.isEmpty())
+            tabBar.setTabs(tabs, activeTabIndex);
+    }
+
+    private void saveCurrentTabViewState() {
+        CircuitTab cur = getActiveTab();
+        if (cur != null) {
+            cur.filename = this.filename;
+            cur.baseFilename = this.baseFilename;
+            cur.transform = circuitComponent.getTransform();
+            cur.manualScale = true;
+        }
+    }
+
+    private void switchToTab(int index) {
+        if (index < 0 || index >= tabs.size() || index == activeTabIndex) return;
+        ensureModelIsStopped();
+        windowPosManager.closeAll();
+        saveCurrentTabViewState();
+        activeTabIndex = index;
+        CircuitTab next = tabs.get(activeTabIndex);
+        circuitComponent.setUndoManager(next.undoManager);
+        if (next.transform != null)
+            circuitComponent.setTransform(next.transform, next.manualScale);
+        else
+            circuitComponent.fitCircuit();
+        this.baseFilename = next.baseFilename;
+        setFilename(next.filename, false);
+        if (inspectorPanel != null) inspectorPanel.refresh();
+    }
+
+    private void newEmptyTab() {
+        ensureModelIsStopped();
+        windowPosManager.closeAll();
+        saveCurrentTabViewState();
+        de.neemann.digital.undo.UndoManager<Circuit> um = new de.neemann.digital.undo.UndoManager<>(new Circuit());
+        CircuitTab tab = new CircuitTab(um, null, baseFilename);
+        tabs.add(tab);
+        activeTabIndex = tabs.size() - 1;
+        circuitComponent.setUndoManager(um);
+        circuitComponent.fitCircuit();
+        setFilename(null, false);
+        if (inspectorPanel != null) inspectorPanel.refresh();
+    }
+
+    private void openFileInNewTab(File file) {
+        for (int i = 0; i < tabs.size(); i++) {
+            if (file.equals(tabs.get(i).filename)) {
+                switchToTab(i);
+                return;
+            }
+        }
+        boolean reuseCurrent = filename == null && !circuitComponent.isModified()
+                && circuitComponent.getCircuit().getElements().isEmpty()
+                && circuitComponent.getCircuit().getWires().isEmpty();
+        if (!reuseCurrent) {
+            newEmptyTab();
+        }
+        loadFile(file, true, true);
+    }
+
+    private void closeTab(int index) {
+        if (index < 0 || index >= tabs.size()) return;
+        if (tabs.size() == 1) {
+            dispatchEvent(new WindowEvent(this, WindowEvent.WINDOW_CLOSING));
+            return;
+        }
+        if (index != activeTabIndex) switchToTab(index);
+        if (!ClosingWindowListener.checkForSave(this, this)) return;
+        CircuitTab removed = tabs.remove(index);
+        removed.autoSave.clearDraft();
+        int nextIdx = Math.min(index, tabs.size() - 1);
+        activeTabIndex = -1;
+        switchToTab(nextIdx);
+    }
+
+    /**
+     * Handles files dragged and dropped onto the window or canvas.
+     */
+    public void openDroppedFiles(List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        for (File file : files) {
+            if (file == null || !file.isFile()) continue;
+            String lower = file.getName().toLowerCase(java.util.Locale.ROOT);
+            if (lower.endsWith(".fsm")) {
+                new FSMFrame(Main.this, library, file).setVisible(true);
+            } else if (lower.endsWith(".tru")) {
+                try {
+                    new TableDialog(Main.this, TruthTable.readFromFile(file), library, filename).setVisible(true);
+                } catch (IOException ex) {
+                    new ErrorMessage().addCause(ex).show(Main.this);
+                }
+            } else if (lower.endsWith(".dig")) {
+                openFileInNewTab(file);
+            }
+        }
+    }
+
+    private void setInspectorVisible(boolean visible) {
+        if (inspectorPanel == null || rightInspectorSplit == null) return;
+        if (inspectorToggleButton != null && inspectorToggleButton.isSelected() != visible)
+            inspectorToggleButton.setSelected(visible);
+        inspectorPanel.setVisible(visible);
+        if (visible) {
+            inspectorPanel.refresh();
+            rightInspectorSplit.setDividerSize(1);
+            int w = rightInspectorSplit.getWidth();
+            if (w > 400) rightInspectorSplit.setDividerLocation(w - 260);
+        } else {
+            rightInspectorSplit.setDividerSize(0);
+        }
+        rightInspectorSplit.revalidate();
+        rightInspectorSplit.repaint();
+    }
+
+    private void installModernShortcutsAndDropTarget() {
+        int ctrl = getCTRLMask();
+        JRootPane root = getRootPane();
+        InputMap im = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        ActionMap am = root.getActionMap();
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_B, ctrl), "modernToggleSidebar");
+        am.put("modernToggleSidebar", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (sidebarTreeCheckBox != null) sidebarTreeCheckBox.doClick();
+            }
+        });
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_0, ctrl), "modernFitCircuit");
+        am.put("modernFitCircuit", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                circuitComponent.fitCircuit();
+            }
+        });
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_K, ctrl), "modernFocusSearch");
+        am.put("modernFocusSearch", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (sidebarTreeCheckBox != null && !sidebarTreeCheckBox.isSelected())
+                    sidebarTreeCheckBox.doClick();
+                if (sidebarSearchField != null) {
+                    sidebarSearchField.requestFocusInWindow();
+                    sidebarSearchField.selectAll();
+                }
+            }
+        });
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_T, ctrl), "modernNewTab");
+        am.put("modernNewTab", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { newEmptyTab(); }
+        });
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_W, ctrl), "modernCloseTab");
+        am.put("modernCloseTab", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { closeTab(activeTabIndex); }
+        });
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_I, ctrl), "modernToggleInspector");
+        am.put("modernToggleInspector", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (inspectorPanel != null) setInspectorVisible(!inspectorPanel.isVisible());
+            }
+        });
+
+        im.put(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, ctrl), "modernSettings");
+        am.put("modernSettings", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (editSettingsAction != null) editSettingsAction.actionPerformed(e);
+            }
+        });
+
+        new java.awt.dnd.DropTarget(this, java.awt.dnd.DnDConstants.ACTION_COPY, new java.awt.dnd.DropTargetAdapter() {
+            @Override
+            public void drop(java.awt.dnd.DropTargetDropEvent dtde) {
+                try {
+                    if (dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                        dtde.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY);
+                        Object data = dtde.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
+                        if (data instanceof List<?> list) {
+                            ArrayList<File> files = new ArrayList<>();
+                            for (Object o : list) {
+                                if (o instanceof File f) files.add(f);
+                            }
+                            openDroppedFiles(files);
+                        }
+                        dtde.dropComplete(true);
+                    } else {
+                        dtde.rejectDrop();
+                    }
+                } catch (Exception ex) {
+                    dtde.dropComplete(false);
+                }
+            }
+        }, true);
+    }
+
+    private void startAutoSaveTimer() {
+        if (GraphicsEnvironment.isHeadless()) return;
+        autoSaveTimer = new javax.swing.Timer(30_000, e -> {
+            for (CircuitTab tab : tabs) {
+                if (tab.undoManager.isModified()) {
+                    tab.autoSave.saveDraft(tab.undoManager.getActual(), tab.filename);
+                }
+            }
+        });
+        autoSaveTimer.setRepeats(true);
+        autoSaveTimer.start();
+    }
+
+    private void checkRecoveryDrafts() {
+        List<de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry> drafts =
+                de.neemann.digital.gui.modern.AutoSaveManager.findRecoveryDrafts();
+        if (drafts.isEmpty()) return;
+        String msg = de.neemann.digital.gui.modern.ModernUI.words(
+                "检测到 " + drafts.size() + " 份上次异常退出时未保存的电路草稿，是否恢复？",
+                "Found " + drafts.size() + " unsaved circuit draft(s) from a previous session. Restore?");
+        String title = de.neemann.digital.gui.modern.ModernUI.words("恢复未保存草稿", "Restore Unsaved Drafts");
+        int res = JOptionPane.showConfirmDialog(this, msg, title, JOptionPane.YES_NO_OPTION);
+        if (res == JOptionPane.YES_OPTION) {
+            for (de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry entry : drafts) {
+                try {
+                    Circuit c = Circuit.loadCircuit(entry.draftFile, shapeFactory);
+                    newEmptyTab();
+                    circuitComponent.setCircuit(c);
+                    if (entry.originalFile != null) setFilename(entry.originalFile, false);
+                } catch (Exception ignored) {
+                } finally {
+                    entry.delete();
+                }
+            }
+        } else {
+            for (de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry entry : drafts) {
+                entry.delete();
+            }
+        }
+    }
+
+    private static final class CircuitTab implements de.neemann.digital.gui.modern.CircuitTabBar.TabInfo {
+        final de.neemann.digital.undo.UndoManager<Circuit> undoManager;
+        final de.neemann.digital.gui.modern.AutoSaveManager autoSave = new de.neemann.digital.gui.modern.AutoSaveManager();
+        File filename;
+        File baseFilename;
+        java.awt.geom.AffineTransform transform;
+        boolean manualScale;
+
+        CircuitTab(de.neemann.digital.undo.UndoManager<Circuit> undoManager, File filename, File baseFilename) {
+            this.undoManager = undoManager;
+            this.filename = filename;
+            this.baseFilename = baseFilename;
+        }
+
+        @Override
+        public String getTitle() {
+            return filename != null ? filename.getName()
+                    : de.neemann.digital.gui.modern.ModernUI.words("未命名", "Untitled");
+        }
+
+        @Override
+        public boolean isModified() {
+            return undoManager.isModified();
+        }
+
+        @Override
+        public String getToolTip() {
+            return filename != null ? filename.getAbsolutePath() : null;
+        }
     }
 
     /**
@@ -1848,6 +2207,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         ensureModelIsStopped();
         if (modifiedPrefixVisible != circuitComponent.isModified())
             setFilename(filename, false);
+        else
+            refreshTabBar();
     }
 
     /**
@@ -2292,6 +2653,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                     }
                 }
                 main.setVisible(true);
+                SwingUtilities.invokeLater(main::checkRecoveryDrafts);
 
                 if (tutorial) {
                     LOGGER.debug("open tutorial dialog");

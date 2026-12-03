@@ -1,0 +1,285 @@
+name: Build & Release Digital Modern
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.31-modern)'
+        required: true
+        default: 'v0.31-modern'
+
+permissions:
+  contents: write
+
+env:
+  JLINK_MODULES: java.base,java.desktop,java.logging,java.xml,java.datatransfer,java.prefs,java.net.http,java.management,jdk.crypto.ec,jdk.unsupported
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64 + JDK 21)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build native macOS vibrancy dylib
+        run: |
+          chmod +x modern/native/vibrancy/build.sh
+          ./modern/native/vibrancy/build.sh
+
+      - name: Build Digital fat-jar with Maven
+        run: |
+          mvn -B -f source/pom.xml \
+            -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip \
+            -Dgit.commit.id.describe="${{ steps.ver.outputs.tag }}" \
+            package
+
+      - name: Package Digital.app with embedded JDK 21 runtime
+        run: |
+          set -euo pipefail
+          rm -rf build_stage dist_out
+          mkdir -p build_stage dist_out
+          cp source/target/Digital.jar build_stage/Digital.jar
+          if [[ -d lib ]]; then cp -R lib build_stage/lib; elif [[ -d source/src/main/dig/lib ]]; then cp -R source/src/main/dig/lib build_stage/lib; fi
+          if [[ -d examples ]]; then cp -R examples build_stage/examples; fi
+
+          jpackage \
+            --type app-image \
+            --name "Digital" \
+            --input build_stage \
+            --main-jar Digital.jar \
+            --main-class de.neemann.digital.gui.Main \
+            --icon modern/assets/Digital.icns \
+            --app-version "1.31.0" \
+            --vendor "Digital" \
+            --description "Digital — a digital logic designer and circuit simulator" \
+            --add-modules "$JLINK_MODULES" \
+            --java-options "-Dfile.encoding=UTF-8" \
+            --java-options "-Djna.library.path=@executable_path/" \
+            --java-options "--add-opens=java.desktop/java.awt=ALL-UNNAMED" \
+            --java-options "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED" \
+            --java-options "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED" \
+            --java-options "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED" \
+            --dest dist_out
+
+          cp modern/dist/native/libDigitalVibrancy.dylib dist_out/Digital.app/Contents/MacOS/
+          codesign --force --sign - dist_out/Digital.app/Contents/MacOS/libDigitalVibrancy.dylib
+          plutil -insert LSEnvironment -dictionary dist_out/Digital.app/Contents/Info.plist 2>/dev/null || true
+          plutil -insert LSEnvironment.DYLD_LIBRARY_PATH -string '@executable_path/' dist_out/Digital.app/Contents/Info.plist 2>/dev/null || true
+          codesign --force --deep --sign - dist_out/Digital.app
+          codesign --verify --deep --strict dist_out/Digital.app
+
+          (cd dist_out && COPYFILE_DISABLE=1 ditto -c -k --sequesterRsrc --keepParent Digital.app ../Digital-modern-macos-arm64.zip)
+          ls -lh Digital-modern-macos-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Digital-modern-macos-arm64
+          path: Digital-modern-macos-arm64.zip
+
+  build-windows:
+    name: Build Windows (x64 + JDK 21)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "tag=${{ github.event.inputs.tag }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "tag=${{ github.ref_name }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Build Digital fat-jar with Maven
+        shell: pwsh
+        run: |
+          mvn -B -f source/pom.xml `
+            -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip `
+            "-Dgit.commit.id.describe=${{ steps.ver.outputs.tag }}" `
+            package
+
+      - name: Package Windows self-contained zip with JDK 21 runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build_win, Digital-modern-windows-x64.zip
+          New-Item -ItemType Directory -Force -Path build_win\Digital | Out-Null
+
+          Copy-Item source\target\Digital.jar build_win\Digital\Digital.jar
+          if (Test-Path lib) { Copy-Item -Recurse lib build_win\Digital\lib }
+          elseif (Test-Path source\src\main\dig\lib) { Copy-Item -Recurse source\src\main\dig\lib build_win\Digital\lib }
+          if (Test-Path examples) { Copy-Item -Recurse examples build_win\Digital\examples }
+
+          & jlink `
+            --add-modules "$env:JLINK_MODULES" `
+            --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
+            --output build_win\Digital\runtime
+
+          @'
+Set WshShell = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+dir = fso.GetParentFolderName(WScript.ScriptFullName)
+cmd = """" & dir & "\runtime\bin\javaw.exe"" -Dfile.encoding=UTF-8 -jar """ & dir & "\Digital.jar"""
+WshShell.Run cmd, 0, False
+'@ | Set-Content -Encoding ASCII build_win\Digital\Digital.vbs
+
+          @'
+@echo off
+setlocal
+set "DIR=%~dp0"
+start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.jar" %*
+'@ | Set-Content -Encoding ASCII build_win\Digital\Digital.bat
+
+          Compress-Archive -Path build_win\Digital -DestinationPath Digital-modern-windows-x64.zip
+          Get-Item Digital-modern-windows-x64.zip | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Digital-modern-windows-x64
+          path: Digital-modern-windows-x64.zip
+
+  build-linux:
+    name: Build Linux (x64 + JDK 21) & Portable JAR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Digital fat-jar with Maven
+        run: |
+          mvn -B -f source/pom.xml \
+            -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip \
+            -Dgit.commit.id.describe="${{ steps.ver.outputs.tag }}" \
+            package
+
+      - name: Run headless smoke test
+        run: |
+          mkdir -p /tmp/smoke
+          javac --release 21 -encoding UTF-8 -cp source/target/Digital.jar -d /tmp/smoke modern/tests/ModernSmokeTest.java
+          java -Djava.awt.headless=true -cp /tmp/smoke:source/target/Digital.jar ModernSmokeTest
+
+      - name: Package Linux self-contained zip & Portable JAR zip
+        run: |
+          set -euo pipefail
+          rm -rf build_linux build_jar Digital-modern-linux-x64.zip Digital-modern-portable-jar.zip
+          mkdir -p build_linux/Digital build_jar/Digital
+
+          cp source/target/Digital.jar build_linux/Digital/Digital.jar
+          cp source/target/Digital.jar build_jar/Digital/Digital.jar
+          if [[ -d lib ]]; then
+            cp -R lib build_linux/Digital/lib
+            cp -R lib build_jar/Digital/lib
+          elif [[ -d source/src/main/dig/lib ]]; then
+            cp -R source/src/main/dig/lib build_linux/Digital/lib
+            cp -R source/src/main/dig/lib build_jar/Digital/lib
+          fi
+          if [[ -d examples ]]; then
+            cp -R examples build_linux/Digital/examples
+            cp -R examples build_jar/Digital/examples
+          fi
+
+          jlink \
+            --add-modules "$JLINK_MODULES" \
+            --strip-debug --no-man-pages --no-header-files --compress=zip-6 \
+            --output build_linux/Digital/runtime
+
+          cat > build_linux/Digital/Digital.sh <<'EOF'
+#!/usr/bin/env bash
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/runtime/bin/java" -Dfile.encoding=UTF-8 -jar "$DIR/Digital.jar" "$@"
+EOF
+          chmod +x build_linux/Digital/Digital.sh
+
+          (cd build_linux && zip -rq ../Digital-modern-linux-x64.zip Digital)
+          (cd build_jar && zip -rq ../Digital-modern-portable-jar.zip Digital)
+          ls -lh Digital-modern-linux-x64.zip Digital-modern-portable-jar.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Digital-modern-linux-x64
+          path: Digital-modern-linux-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Digital-modern-portable-jar
+          path: Digital-modern-portable-jar.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Determine release tag
+        id: ver
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Digital Modern ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## 下载说明 / Downloads
+            - **macOS (Apple Silicon, 内置 JDK 21)**: 下载 `Digital-modern-macos-arm64.zip`，解压后双击 `Digital.app`（首次打开若提示未签名，右键 → 打开即可）。
+            - **Windows (x64, 内置 JDK 21)**: 下载 `Digital-modern-windows-x64.zip`，解压后双击 `Digital.vbs`（无黑框）或 `Digital.bat`。
+            - **Linux (x64, 内置 JDK 21)**: 下载 `Digital-modern-linux-x64.zip`，解压后运行 `./Digital.sh`。
+            - **通用便携 JAR（需本机 Java 21）**: 下载 `Digital-modern-portable-jar.zip`，解压后双击 `Digital.jar` 或运行 `java -jar Digital.jar`。
+          files: |
+            release-assets/*.zip

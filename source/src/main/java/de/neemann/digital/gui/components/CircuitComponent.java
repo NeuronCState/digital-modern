@@ -134,7 +134,12 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     private final ToolTipAction rotateAction;
     private final ToolTipAction undoAction;
     private final ToolTipAction redoAction;
-    private final UndoManager<Circuit> undoManager;
+    private UndoManager<Circuit> undoManager;
+    private final List<ChangedListener> externalListeners = new ArrayList<>();
+    private final List<Runnable> selectionListeners = new ArrayList<>();
+    private final ShapeFactory shapeFactory;
+    private Pin hoveredPin;
+    private Vector hoveredPinPos;
     private final Mouse mouse = Mouse.getMouse();
 
     private MouseController activeMouseController;
@@ -176,6 +181,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     public CircuitComponent(Main parent, ElementLibrary library, ShapeFactory shapeFactory) {
         this.parent = parent;
         this.library = library;
+        this.shapeFactory = shapeFactory;
         highLighted = new HashSet<>();
 
         rotateAction = new ToolTipAction(Lang.get("menu_rotate")) {
@@ -209,6 +215,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 redo();
             }
         }.setToolTipProvider(this::getRedoToolTip).setToolTip(Lang.get("menu_redo_tt")).setAcceleratorCTRLplus('Y').enableAcceleratorIn(this);
+        getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, ToolTipAction.getCTRLMask() | InputEvent.SHIFT_DOWN_MASK), "modernRedoShiftZ");
+        getActionMap().put("modernRedoShiftZ", redoAction);
 
         new ToolTipAction("Escape") {
             @Override
@@ -337,10 +345,63 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         }
 
         setToolTipText("");
+        installCanvasDropHandler();
+    }
+
+    private void installCanvasDropHandler() {
+        setTransferHandler(new TransferHandler() {
+            @Override
+            public boolean canImport(TransferSupport support) {
+                if (support.isDataFlavorSupported(DataFlavor.javaFileListFlavor))
+                    return true;
+                if (support.isDataFlavorSupported(DataFlavor.stringFlavor) && !isLocked())
+                    return true;
+                return false;
+            }
+
+            @Override
+            public boolean importData(TransferSupport support) {
+                if (!canImport(support)) return false;
+                try {
+                    if (support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                        Object data = support.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
+                        if (data instanceof List<?> list && parent != null) {
+                            ArrayList<File> files = new ArrayList<>();
+                            for (Object o : list) {
+                                if (o instanceof File f) files.add(f);
+                            }
+                            if (!files.isEmpty()) {
+                                parent.openDroppedFiles(files);
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                    if (support.isDataFlavorSupported(DataFlavor.stringFlavor) && !isLocked()) {
+                        Object data = support.getTransferable().getTransferData(DataFlavor.stringFlavor);
+                        if (data instanceof String s && s.startsWith(de.neemann.digital.gui.components.tree.SelectTree.DRAG_PREFIX)) {
+                            String elementName = s.substring(de.neemann.digital.gui.components.tree.SelectTree.DRAG_PREFIX.length());
+                            Point dropPt = support.getDropLocation().getDropPoint();
+                            Vector worldPos = raster(getPosVector(dropPt.x, dropPt.y));
+                            if (parent != null) parent.ensureModelIsStopped();
+                            VisualElement ve = new VisualElement(elementName).setShapeFactory(shapeFactory);
+                            ve.setPos(toMinRaster(worldPos, needsMinRaster(ve)));
+                            modify(new ModifyInsertElement(ve));
+                            insertWires(ve);
+                            reconcileSelection(Collections.singletonList(ve), null);
+                            requestFocusInWindow();
+                            return true;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                return false;
+            }
+        });
     }
 
     private void enableFavoritePositions() {
-        for (int j = 0; j <= 9; j++) {
+        for (int j = 1; j <= 9; j++) {
             final int i = j;
             final Key<TransformHolder> key = new Key<>("view" + i, TransformHolder::new);
             new ToolTipAction("CTRL+" + i) {
@@ -1024,6 +1085,15 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
      * Synchronises the toolbar / menu action enable state with the current selection.
      * Called whenever the selection changes. Only effective in mouseNormal.
      */
+    public void addSelectionListener(Runnable listener) {
+        if (listener != null && !selectionListeners.contains(listener))
+            selectionListeners.add(listener);
+    }
+
+    private void notifySelectionListeners() {
+        for (Runnable r : selectionListeners) r.run();
+    }
+
     private void updateSelectionActions() {
         if (activeMouseController == mouseNormal) {
             boolean any = hasSelection();
@@ -1033,6 +1103,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             rotateAction.setEnabled(any);
             updateStatusSummary();
         }
+        notifySelectionListeners();
     }
 
     private void updateStatusSummary() {
@@ -1401,8 +1472,89 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             drawSelection(gr);
         activeMouseController.drawTo(gr);
         gr2.setTransform(oldTrans);
+        drawHoveredPinOverlay(gr2);
 
         lastScaleX = scaleX;
+    }
+
+    private void drawHoveredPinOverlay(Graphics2D g) {
+        if (hoveredPin == null || hoveredPinPos == null || presentationMode) return;
+        if (activeMouseController != mouseNormal
+                && activeMouseController != mouseWireRect
+                && activeMouseController != mouseWireDiag) return;
+        Point sp = transform(hoveredPinPos);
+        Graphics2D g2 = (Graphics2D) g.create();
+        de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
+        Color accent = de.neemann.digital.gui.modern.ModernUI.isDarkAppearance()
+                ? new Color(0x0A84FF) : new Color(0x2563EB);
+        g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 64));
+        g2.fillOval(sp.x - 9, sp.y - 9, 18, 18);
+        g2.setColor(accent);
+        g2.setStroke(new BasicStroke(2f));
+        g2.drawOval(sp.x - 7, sp.y - 7, 14, 14);
+
+        String name = hoveredPin.getName();
+        if (name != null && !name.isEmpty()) {
+            String pinNum = hoveredPin.getPinNumber();
+            String label = (pinNum != null && !pinNum.isEmpty()) ? (name + " #" + pinNum) : name;
+            g2.setFont(getFont().deriveFont(Font.BOLD, 11f));
+            FontMetrics fm = g2.getFontMetrics();
+            int tw = fm.stringWidth(label);
+            int th = fm.getHeight();
+            int px = Math.max(6, Math.min(getWidth() - tw - 20, sp.x + 12));
+            int py = Math.max(6, sp.y - th - 10);
+            g2.setColor(de.neemann.digital.gui.modern.ModernUI.tooltipColor());
+            g2.fillRoundRect(px, py, tw + 12, th + 6, 8, 8);
+            g2.setColor(accent);
+            g2.setStroke(new BasicStroke(1f));
+            g2.drawRoundRect(px, py, tw + 12, th + 6, 8, 8);
+            g2.setColor(de.neemann.digital.gui.modern.ModernUI.ink());
+            g2.drawString(label, px + 6, py + fm.getAscent() + 3);
+        }
+        g2.dispose();
+    }
+
+    private void updateHoveredPin(MouseEvent e) {
+        if (presentationMode || (activeMouseController != mouseNormal
+                && activeMouseController != mouseWireRect
+                && activeMouseController != mouseWireDiag)) {
+            if (hoveredPin != null) {
+                hoveredPin = null;
+                hoveredPinPos = null;
+                repaint();
+            }
+            return;
+        }
+        Vector pos = getPosVector(e);
+        Vector snapped = raster(pos);
+        Pin found = null;
+        Vector foundPos = null;
+        if (pos.sub(snapped).len() <= SIZE * 0.85) {
+            Circuit circuit = getCircuitOrShallowCopy();
+            VisualElement ve = circuit.getElementAt(pos);
+            if (ve != null) {
+                Pin p = ve.getPinAt(snapped);
+                if (p != null) {
+                    found = p;
+                    foundPos = snapped;
+                }
+            }
+            if (found == null) {
+                for (VisualElement el : circuit.getElements()) {
+                    Pin p = el.getPinAt(snapped);
+                    if (p != null) {
+                        found = p;
+                        foundPos = snapped;
+                        break;
+                    }
+                }
+            }
+        }
+        if (found != hoveredPin || !Objects.equals(foundPos, hoveredPinPos)) {
+            hoveredPin = found;
+            hoveredPinPos = foundPos;
+            repaint();
+        }
     }
 
     private void drawGrid(Graphics2D gr2) {
@@ -1462,6 +1614,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     public void hasChanged() {
         graphicHasChanged();
         enableUndoRedo();
+        notifySelectionListeners();
     }
 
     private Vector getPosVector(MouseEvent e) {
@@ -1528,6 +1681,192 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
      *
      * @param circuit the circuit
      */
+    public UndoManager<Circuit> getUndoManager() {
+        return undoManager;
+    }
+
+    public void setUndoManager(UndoManager<Circuit> newManager) {
+        if (newManager == null || newManager == this.undoManager) return;
+        clearSelection();
+        this.undoManager.removedListener(this);
+        for (ChangedListener l : externalListeners) {
+            this.undoManager.removedListener(l);
+        }
+        this.undoManager = newManager;
+        this.undoManager.removedListener(this);
+        this.undoManager.addListener(this);
+        for (ChangedListener l : externalListeners) {
+            this.undoManager.removedListener(l);
+            this.undoManager.addListener(l);
+        }
+        toolTipNetList = null;
+        enableUndoRedo();
+        if (circuitScrollPanel != null)
+            circuitScrollPanel.sizeChanged();
+        setModeAndReset(false, SyncAccess.NOSYNC);
+        graphicHasChanged();
+        notifySelectionListeners();
+    }
+
+    public AffineTransform getTransform() {
+        return new AffineTransform(transform);
+    }
+
+    public void setTransform(AffineTransform newTrans, boolean manualScale) {
+        if (newTrans != null) {
+            this.transform = new AffineTransform(newTrans);
+            this.isManualScale = manualScale;
+            if (circuitScrollPanel != null)
+                circuitScrollPanel.transformChanged(transform);
+            updateStatusSummary();
+            graphicHasChanged();
+        }
+    }
+
+    public void centerOn(VisualElement element) {
+        if (element == null || getWidth() <= 0 || getHeight() <= 0) return;
+        GraphicMinMax mm = element.getMinMax(false);
+        Vector center = (mm != null && mm.getMin() != null && mm.getMax() != null)
+                ? mm.getMin().add(mm.getMax()).div(2)
+                : element.getPos();
+        double s = Math.max(0.75, Math.min(2.5, transform.getScaleX()));
+        AffineTransform next = new AffineTransform();
+        next.setToScale(s, s);
+        next.translate(-center.x, -center.y);
+        next.translate((getWidth() / 2.0) / s, (getHeight() / 2.0) / s);
+        transform = next;
+        isManualScale = true;
+        if (circuitScrollPanel != null)
+            circuitScrollPanel.transformChanged(transform);
+        updateStatusSummary();
+        graphicHasChanged();
+    }
+
+    public void editElementAttributes(VisualElement element) {
+        if (element == null) return;
+        Point screenPt = transform(element.getPos());
+        MouseEvent synthetic = new MouseEvent(this, MouseEvent.MOUSE_CLICKED,
+                System.currentTimeMillis(), 0, screenPt.x, screenPt.y, 1, false);
+        editAttributes(element, synthetic);
+    }
+
+    public void editSelectedGroup() {
+        if (!selectedElements.isEmpty())
+            editGroup(selectedElements);
+    }
+
+    private void showContextMenu(MouseEvent e) {
+        Vector p = getPosVector(e);
+        SearchResult sel = getVisualElement(p, true);
+        VisualElement ve = sel.getVisualElement();
+        Wire wire = ve == null ? getCircuit().getWireAt(p, SIZE2) : null;
+        JPopupMenu menu = new JPopupMenu();
+        boolean locked = isLocked();
+
+        if (ve != null) {
+            if (!selectedElements.contains(ve)) setSelection(ve);
+            if (selectedElements.size() > 1) {
+                JMenuItem groupEdit = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("批量编辑属性…", "Edit Group Properties…"));
+                groupEdit.setEnabled(!locked);
+                groupEdit.addActionListener(ev -> editGroup(selectedElements));
+                menu.add(groupEdit);
+            } else {
+                JMenuItem props = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("编辑属性…", "Properties…"));
+                props.addActionListener(ev -> editAttributes(ve, e));
+                menu.add(props);
+
+                try {
+                    ArrayList<Key> keys = getAttributeList(ve);
+                    Key<String> renameKey = keys.contains(Keys.LABEL) ? Keys.LABEL
+                            : (keys.contains(Keys.NETNAME) ? Keys.NETNAME : null);
+                    if (renameKey != null && !locked) {
+                        JMenuItem rename = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("重命名标签…", "Rename Label…"));
+                        rename.addActionListener(ev -> {
+                            String cur = ve.getElementAttributes().get(renameKey);
+                            String next = JOptionPane.showInputDialog(parent,
+                                    renameKey.getName(), cur != null ? cur : "");
+                            if (next != null && !next.equals(cur)) {
+                                modify(new ModifyAttribute<>(ve, renameKey, next));
+                            }
+                        });
+                        menu.add(rename);
+                    }
+                } catch (ElementNotFoundException ignored) {
+                }
+            }
+            menu.addSeparator();
+            JMenuItem rot = new JMenuItem(Lang.get("menu_rotate") + " (R)");
+            rot.setEnabled(!locked);
+            rot.addActionListener(ev -> activeMouseController.rotate());
+            menu.add(rot);
+
+            JMenuItem copy = new JMenuItem(Lang.get("menu_copy"));
+            copy.addActionListener(ev -> copyAction.actionPerformed(ev));
+            menu.add(copy);
+
+            JMenuItem cut = new JMenuItem(Lang.get("menu_cut"));
+            cut.setEnabled(!locked);
+            cut.addActionListener(ev -> cutAction.actionPerformed(ev));
+            menu.add(cut);
+
+            JMenuItem dup = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("克隆", "Duplicate"));
+            dup.setEnabled(!locked);
+            dup.addActionListener(ev -> {
+                ArrayList<Movable> els = getSelectedElements(shapeFactory);
+                if (els != null) {
+                    ArrayList<Movable> copies = new ArrayList<>();
+                    for (Movable m : els) {
+                        if (m instanceof Wire w2) copies.add(new Wire(w2));
+                        else if (m instanceof VisualElement v2) copies.add(new VisualElement(v2));
+                    }
+                    setPartsToInsert(copies, p);
+                }
+            });
+            menu.add(dup);
+            menu.addSeparator();
+            JMenuItem del = new JMenuItem(Lang.get("menu_delete"));
+            del.setEnabled(!locked);
+            del.addActionListener(ev -> deleteSelection());
+            menu.add(del);
+        } else if (wire != null) {
+            if (!selectedWires.contains(wire)) setSelection(wire);
+            JMenuItem split = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("分割导线 (S)", "Split Wire (S)"));
+            split.setEnabled(!locked);
+            split.addActionListener(ev -> mouseWireSplit.activate(wire, p));
+            menu.add(split);
+            JMenuItem del = new JMenuItem(Lang.get("menu_delete"));
+            del.setEnabled(!locked);
+            del.addActionListener(ev -> deleteSelection());
+            menu.add(del);
+        } else {
+            JMenuItem paste = new JMenuItem(Lang.get("menu_paste"));
+            paste.setEnabled(!locked);
+            paste.addActionListener(ev -> pasteAction.actionPerformed(ev));
+            menu.add(paste);
+
+            JMenuItem selAll = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("全选", "Select All"));
+            selAll.addActionListener(ev -> selectAll());
+            menu.add(selAll);
+            menu.addSeparator();
+
+            JMenuItem fit = new JMenuItem(Lang.get("menu_maximize"));
+            fit.addActionListener(ev -> fitCircuit());
+            menu.add(fit);
+            JMenuItem zin = new JMenuItem(Lang.get("menu_zoomIn"));
+            zin.addActionListener(ev -> scaleCircuit(1 / 0.9));
+            menu.add(zin);
+            JMenuItem zout = new JMenuItem(Lang.get("menu_zoomOut"));
+            zout.addActionListener(ev -> scaleCircuit(0.9));
+            menu.add(zout);
+            menu.addSeparator();
+
+            JMenuItem cAttr = new JMenuItem(Lang.get("menu_editAttributes"));
+            cAttr.addActionListener(ev -> editCircuitAttributes());
+            menu.add(cAttr);
+        }
+        menu.show(this, e.getX(), e.getY());
+    }
+
     public void setCircuit(Circuit circuit) {
         clearSelection();
         undoManager.setInitial(circuit);
@@ -2014,6 +2353,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
      * @param listener the listener to add
      */
     public void addListener(ChangedListener listener) {
+        if (listener != null && listener != this && !externalListeners.contains(listener))
+            externalListeners.add(listener);
         undoManager.addListener(listener);
     }
 
@@ -2131,7 +2472,17 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 }
             }
 
+            updateHoveredPin(e);
             activeMouseController.moved(e);
+        }
+
+        @Override
+        public void mouseExited(MouseEvent e) {
+            if (hoveredPin != null) {
+                hoveredPin = null;
+                hoveredPinPos = null;
+                repaint();
+            }
         }
 
         @Override
@@ -2295,14 +2646,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             // handles its own release/click, so we never get here for
             // that path.
             if (mouse.isSecondaryClick(e)) {
-                Vector p = getPosVector(e);
-                SearchResult sel = getVisualElement(p, true);
-                if (sel.getVisualElement() != null) {
-                    if (selectedElements.size() > 1 && selectedElements.contains(sel.getVisualElement()))
-                        editGroup(selectedElements);
-                    else
-                        editAttributes(sel.getVisualElement(), e);
-                }
+                showContextMenu(e);
                 return;
             }
 

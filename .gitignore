@@ -3,6 +3,8 @@
 *.class
 *.jar
 *.war
+modern/dist/*.zip
+modern/dist/*.dmg
 
 # Runtime / toolchain
 .runtime/
@@ -10,6 +12,7 @@
 
 # OS / IDE
 .DS_Store
+._*
 .idea/
 .vscode/
 *.iml

@@ -14,6 +14,7 @@
 #    ./build.sh vibrancy    build libDigitalVibrancy.dylib (macOS sidebar effect)
 #    ./build.sh iconset     rebuild macOS Digital.iconset from icon.svg
 #    ./build.sh jlink       produce modern/dist/Digital (custom runtime image)
+#    ./build.sh portable    produce modern/dist/Digital-modern.zip (cross-platform fat-jar + lib + examples)
 #    ./build.sh app         produce modern/dist/Digital.app (macOS app bundle)
 #    ./build.sh dmg         produce modern/dist/Digital.dmg (macOS installer)
 #    ./build.sh native      produce modern/dist/digital (GraalVM native image)
@@ -174,8 +175,14 @@ cmd_jar() {
         -d .build/classes \
         source/src/main/java/de/neemann/digital/gui/modern/ModernUI.java \
         source/src/main/java/de/neemann/digital/gui/modern/Vibrancy.java \
+        source/src/main/java/de/neemann/digital/gui/modern/InlineFindBar.java \
+        source/src/main/java/de/neemann/digital/gui/modern/ModernInspectorPanel.java \
+        source/src/main/java/de/neemann/digital/gui/modern/CircuitTabBar.java \
+        source/src/main/java/de/neemann/digital/gui/modern/AutoSaveManager.java \
         source/src/main/java/de/neemann/gui/IconCreator.java \
         source/src/main/java/de/neemann/gui/Mouse.java \
+        source/src/main/java/de/neemann/gui/MyFileChooser.java \
+        source/src/main/java/de/neemann/digital/gui/SaveAsHelper.java \
         source/src/main/java/de/neemann/digital/gui/components/tree/SelectTree.java \
         source/src/main/java/de/neemann/digital/gui/Main.java \
         source/src/main/java/de/neemann/digital/gui/components/CircuitComponent.java \
@@ -527,18 +534,135 @@ cmd_native() {
     ok "modern/dist/digital ($(du -h modern/dist/digital | cut -f1) standalone binary)"
 }
 
+cmd_portable() {
+    hdr "portable"
+    cmd_jar
+    rm -rf .build/portable modern/dist/Digital-modern.zip
+    mkdir -p .build/portable/Digital
+
+    log "building self-contained fat-jar (Digital.jar + runtime dependencies)..."
+    python3 - <<'PYFATJAR'
+import zipfile, pathlib, datetime
+
+base_jar = pathlib.Path("modern/dist/Digital.jar")
+out_jar = pathlib.Path(".build/portable/Digital/Digital.jar")
+
+dep_names = [
+    "flatlaf-3.7.jar",
+    "xstream-1.4.21.jar",
+    "slf4j-api-2.0.16.jar",
+    "slf4j-simple-2.0.16.jar",
+    "json-20220924.jar",
+    "mxparser-1.2.2.jar",
+    "xmlpull-1.1.3.1.jar",
+    "jna-5.14.0.jar",
+]
+search_dirs = [
+    pathlib.Path("modern/lib"),
+    pathlib.Path(".build/staging"),
+    pathlib.Path("modern/dist/Digital.app/Contents/app"),
+    pathlib.Path.home() / ".m2/repository",
+]
+
+dep_jars = []
+for name in dep_names:
+    found = None
+    for d in search_dirs:
+        if not d.exists():
+            continue
+        direct = d / name
+        if direct.is_file():
+            found = direct
+            break
+        if d.name == "repository":
+            matches = list(d.rglob(name))
+            if matches:
+                found = matches[0]
+                break
+    if found:
+        dep_jars.append(found)
+    else:
+        raise SystemExit(f"Missing runtime dependency jar: {name}")
+
+seen = set()
+services = {}
+
+def should_skip(name):
+    if "/._" in name or name.startswith("._"):
+        return True
+    upper = name.upper()
+    if upper == "META-INF/MANIFEST.MF":
+        return True
+    if upper.startswith("META-INF/") and (upper.endswith(".SF") or upper.endswith(".DSA") or upper.endswith(".RSA")):
+        return True
+    if name == "module-info.class" or name.endswith("/module-info.class"):
+        return True
+    return False
+
+with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED) as zout:
+    for jar_path in [base_jar] + dep_jars:
+        with zipfile.ZipFile(jar_path, "r") as zin:
+            for info in zin.infolist():
+                name = info.filename
+                if info.is_dir() or should_skip(name):
+                    continue
+                data = zin.read(name)
+                if name.startswith("META-INF/services/"):
+                    services.setdefault(name, []).append(data)
+                    continue
+                if name in seen:
+                    continue
+                seen.add(name)
+                zout.writestr(name, data)
+    for svc_name, chunks in services.items():
+        merged = b"\n".join(c.strip() for c in chunks if c.strip()) + b"\n"
+        zout.writestr(svc_name, merged)
+    ts = datetime.datetime.now().strftime("%Y-%m-%d")
+    manifest = (
+        b"Manifest-Version: 1.0\n"
+        b"Main-Class: de.neemann.digital.gui.Main\n"
+        b"Build-SCM-Revision: v0.31-modern\n"
+        b"Build-Time: " + ts.encode() + b"\n"
+        b"SplashScreen-Image: icons/splash.png\n\n"
+    )
+    zout.writestr("META-INF/MANIFEST.MF", manifest)
+print(f"Fat-JAR built: {out_jar} ({out_jar.stat().st_size / (1024*1024):.1f} MB, {len(seen)} entries)")
+PYFATJAR
+
+    local LIB_SRC=""
+    if [[ -d lib ]]; then LIB_SRC="lib"
+    elif [[ -d source/src/main/dig/lib ]]; then LIB_SRC="source/src/main/dig/lib"
+    fi
+    if [[ -n "$LIB_SRC" ]]; then
+        COPYFILE_DISABLE=1 cp -R "$LIB_SRC" .build/portable/Digital/lib
+    fi
+    if [[ -d examples ]]; then
+        COPYFILE_DISABLE=1 cp -R examples .build/portable/Digital/examples
+    fi
+    for f in LICENSE-Digital.txt LICENSE-FlatLaf.txt LICENSE-Lucide.txt; do
+        [[ -f "modern/dist/$f" ]] && cp "modern/dist/$f" .build/portable/Digital/
+    done
+    find .build/portable -name '._*' -delete 2>/dev/null || true
+    find .build/portable -name '.DS_Store' -delete 2>/dev/null || true
+
+    log "packing modern/dist/Digital-modern.zip..."
+    (cd .build/portable && COPYFILE_DISABLE=1 zip -rq "$ROOT/modern/dist/Digital-modern.zip" Digital)
+    ok "modern/dist/Digital-modern.zip ($(du -h modern/dist/Digital-modern.zip | cut -f1))"
+}
+
 cmd_all() {
     cmd_vibrancy
     cmd_jar
+    cmd_portable
     cmd_app
     [[ -x "$(detect_graalvm 2>/dev/null || true)" ]] && cmd_native || warn "skipping native (GraalVM not installed)"
     [[ -x "$(detect_maven 2>/dev/null || true)" ]] && cmd_jlink  || warn "skipping jlink (Maven not installed)"
 }
 
 # ---- entrypoint --------------------------------------------------------------
-usage() { sed -n '3,28p' "$0" | sed 's/^# \?//'; }
+usage() { sed -n '3,29p' "$0" | sed 's/^# \?//'; }
 case "${1:-}" in
-    info|jar|vibrancy|native|jlink|iconset|app|dmg|clean|deps|all|"") cmd_${1:-info} ;;
+    info|jar|portable|vibrancy|native|jlink|iconset|app|dmg|clean|deps|all|"") cmd_${1:-info} ;;
     -h|--help|help) usage ;;
     *) usage; fail "unknown target: $1" ;;
 esac

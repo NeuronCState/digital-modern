@@ -24,11 +24,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
-/** Modern desktop chrome, leaving the circuit renderer and simulator intact. */
+/** Modern cross-platform desktop chrome, leaving the circuit renderer and simulator intact. */
 public final class ModernUI {
     private static final Color LIGHT_INK = new Color(0x252628);
     private static final Color LIGHT_MUTED = new Color(0x73767C);
@@ -59,8 +60,8 @@ public final class ModernUI {
     private static Timer appearanceMonitor;
     private static volatile boolean appearanceCheckInFlight;
     private static final String STYLED = "modern.windowStyled";
-    private static boolean reduceMotion = Boolean.getBoolean("digital.reduceMotion")
-            || java.util.prefs.Preferences.userNodeForPackage(ModernUI.class).getBoolean("reduceMotion", false);
+    private static final boolean REDUCE_MOTION = Boolean.getBoolean("digital.reduceMotion");
+
     static {
         String[][] pairs = {
             {"document-new.png", "square-pen"}, {"document-new-sub.png", "file-plus-2"},
@@ -90,10 +91,12 @@ public final class ModernUI {
         installed = true;
         System.setProperty("awt.useSystemAAFontSettings", "on");
         System.setProperty("swing.aatext", "true");
-        System.setProperty("apple.laf.useScreenMenuBar", "true");
-        System.setProperty("apple.awt.application.name", "Digital");
+        if (SystemInfo.isMacOS) {
+            System.setProperty("apple.laf.useScreenMenuBar", "true");
+            System.setProperty("apple.awt.application.name", "Digital");
+        }
         applyAppearance(detectSystemDarkAppearance());
-        UIManager.put("defaultFont", new Font(".AppleSystemUIFont", Font.PLAIN, 13));
+        UIManager.put("defaultFont", pickPlatformUIFont());
         UIManager.put("Component.arc", 12);
         UIManager.put("Button.arc", 14);
         UIManager.put("TextComponent.arc", 14);
@@ -136,9 +139,6 @@ public final class ModernUI {
         UIManager.put("ToolTip.border", new EmptyBorder(8, 10, 8, 10));
         applyPaletteDefaults();
 
-        // One event listener covers every editor, wizard, simulator window and
-        // dynamically-created option pane without coupling the theme to dozens
-        // of individual dialog implementations.
         Toolkit.getDefaultToolkit().addAWTEventListener(event -> {
             if (event instanceof WindowEvent windowEvent
                     && windowEvent.getID() == WindowEvent.WINDOW_OPENED) {
@@ -152,41 +152,80 @@ public final class ModernUI {
         startAppearanceMonitor();
     }
 
+    private static Font pickPlatformUIFont() {
+        if (SystemInfo.isMacOS)
+            return new Font(".AppleSystemUIFont", Font.PLAIN, 13);
+        boolean zh = Locale.getDefault().getLanguage().equals("zh");
+        String[] candidates;
+        if (SystemInfo.isWindows) {
+            candidates = zh
+                    ? new String[]{"Microsoft YaHei UI", "Segoe UI", "SansSerif"}
+                    : new String[]{"Segoe UI", "Microsoft YaHei UI", "SansSerif"};
+        } else {
+            candidates = zh
+                    ? new String[]{"Noto Sans CJK SC", "WenQuanYi Micro Hei", "Inter", "Ubuntu", "SansSerif"}
+                    : new String[]{"Inter", "Ubuntu", "Noto Sans", "DejaVu Sans", "SansSerif"};
+        }
+        String[] available = GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames();
+        for (String name : candidates) {
+            for (String avail : available) {
+                if (avail.equalsIgnoreCase(name))
+                    return new Font(avail, Font.PLAIN, 13);
+            }
+        }
+        return new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+    }
+
     /**
-     * Uses the macOS system appearance as the source of truth. The small
-     * polling fallback is intentional: the desktop property is not emitted
-     * consistently by every JDK/macOS combination, while the defaults value
-     * changes immediately when the user switches Appearance in System
-     * Settings.
+     * Detects OS dark appearance on macOS, Windows 10/11, and Linux (GNOME/GTK).
      */
     private static boolean detectSystemDarkAppearance() {
-        String forced = System.getProperty("apple.awt.application.appearance", "").toLowerCase();
+        String forced = System.getProperty("apple.awt.application.appearance", "").toLowerCase(Locale.ROOT);
+        if (forced.isEmpty())
+            forced = System.getProperty("digital.appearance", "").toLowerCase(Locale.ROOT);
         if (forced.contains("dark")) return true;
         if (forced.contains("light")) return false;
-        if (!SystemInfo.isMacOS) return false;
 
+        if (SystemInfo.isMacOS) {
+            String out = runShortCommand("/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle");
+            return out != null && out.toLowerCase(Locale.ROOT).contains("dark");
+        }
+        if (SystemInfo.isWindows) {
+            String out = runShortCommand("reg", "query",
+                    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    "/v", "AppsUseLightTheme");
+            return out != null && out.toLowerCase(Locale.ROOT).contains("0x0");
+        }
+        // Linux: freedesktop/GNOME color-scheme or GTK_THEME
+        String gtkTheme = System.getenv("GTK_THEME");
+        if (gtkTheme != null && gtkTheme.toLowerCase(Locale.ROOT).contains("dark"))
+            return true;
+        String out = runShortCommand("gsettings", "get", "org.gnome.desktop.interface", "color-scheme");
+        return out != null && out.toLowerCase(Locale.ROOT).contains("dark");
+    }
+
+    private static String runShortCommand(String... cmd) {
         Process process = null;
         try {
-            process = new ProcessBuilder("/usr/bin/defaults", "read", "-g", "AppleInterfaceStyle")
-                    .redirectErrorStream(true).start();
+            process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             if (!process.waitFor(400, TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly();
-                return false;
+                return null;
             }
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            return process.exitValue() == 0 && output.toLowerCase().contains("dark");
+            return process.exitValue() == 0 ? output : null;
         } catch (InterruptedException ignored) {
             if (process != null) process.destroyForcibly();
             Thread.currentThread().interrupt();
-            return false;
+            return null;
         } catch (IOException ignored) {
             if (process != null) process.destroyForcibly();
-            return false;
+            return null;
         }
     }
 
     private static void startAppearanceMonitor() {
-        if (!SystemInfo.isMacOS || GraphicsEnvironment.isHeadless()) return;
+        if (GraphicsEnvironment.isHeadless()) return;
         appearanceMonitor = new Timer(5000, event -> {
             if (appearanceCheckInFlight) return;
             appearanceCheckInFlight = true;
@@ -206,6 +245,8 @@ public final class ModernUI {
 
     private static void applyAppearance(boolean dark) {
         darkAppearance = dark;
+        // FlatMacDarkLaf / FlatMacLightLaf are pure Java FlatLaf themes and render
+        // the exact same modern style consistently across macOS, Windows, and Linux.
         if (dark) FlatMacDarkLaf.setup();
         else FlatMacLightLaf.setup();
         ColorScheme.setSystemAppearanceDark(dark);
@@ -242,6 +283,9 @@ public final class ModernUI {
             boolean nativeVibrancy = Vibrancy.isAvailable();
             panel.setBackground(nativeVibrancy ? new Color(0, 0, 0, 0) : surface);
         } else if (component instanceof JPanel panel
+                && Boolean.TRUE.equals(panel.getClientProperty("modern.toolbarPanel"))) {
+            panel.setBackground(toolbar);
+        } else if (component instanceof JPanel panel
                 && Boolean.TRUE.equals(panel.getClientProperty("modern.surfacePanel"))) {
             panel.setBackground(surface);
             if (panel.getBorder() instanceof TitledBorder titled)
@@ -260,10 +304,14 @@ public final class ModernUI {
         }
     }
 
-    /** True when the current OS appearance resolves to the dark palette. */
-    public static boolean isDarkAppearance() {
-        return darkAppearance;
-    }
+    public static boolean isDarkAppearance() { return darkAppearance; }
+    public static Color ink() { return ink; }
+    public static Color muted() { return muted; }
+    public static Color surface() { return surface; }
+    public static Color toolbarColor() { return toolbar; }
+    public static Color borderColor() { return border; }
+    public static Color selectionColor() { return selection; }
+    public static Color tooltipColor() { return tooltip; }
 
     /** Colors used by the sidebar renderer, which paints outside FlatLaf UI delegates. */
     public static Color sidebarRowText(boolean selected) {
@@ -276,7 +324,7 @@ public final class ModernUI {
     }
 
     public static Color sidebarHoverShadow(int alpha) {
-        return darkAppearance ? new Color(0, 0, 0, alpha) : new Color(0, 0, 0, alpha);
+        return new Color(0, 0, 0, alpha);
     }
 
     /** Apply the shared modern surface rules to a complete window. */
@@ -285,10 +333,11 @@ public final class ModernUI {
         JRootPane root = rootContainer.getRootPane();
         if (Boolean.TRUE.equals(root.getClientProperty(STYLED))) return;
         root.putClientProperty(STYLED, true);
-        // Keep native window controls and title outside the Swing toolbar.
-        root.putClientProperty("apple.awt.transparentTitleBar", false);
-        root.putClientProperty("apple.awt.windowTitleVisible", true);
-        root.putClientProperty("apple.awt.fullWindowContent", false);
+        if (SystemInfo.isMacOS) {
+            root.putClientProperty("apple.awt.transparentTitleBar", false);
+            root.putClientProperty("apple.awt.windowTitleVisible", true);
+            root.putClientProperty("apple.awt.fullWindowContent", false);
+        }
         if (window instanceof Dialog) {
             root.setBorder(new EmptyBorder(14, 16, 16, 16));
             window.setBackground(surface);
@@ -302,11 +351,6 @@ public final class ModernUI {
         animateWindowIn(window, root);
     }
 
-    /**
-     * Styles an arbitrary component hierarchy. Public for headless smoke tests
-     * and for embedders that construct Digital panels without a top-level AWT
-     * window.
-     */
     public static void styleComponentTree(Component component) {
         if (component == null) return;
         if (component instanceof JComponent jc
@@ -363,9 +407,7 @@ public final class ModernUI {
         } else if (component instanceof JSplitPane split) {
             split.setContinuousLayout(true);
             split.setDividerSize(Math.max(1, split.getDividerSize()));
-            // Don't fill the split's own background — otherwise it paints an
-            // opaque band over the native vibrancy effect view underneath.
-            split.setOpaque(false);
+            split.setOpaque(!Vibrancy.isAvailable());
         } else if (component instanceof JProgressBar progress) {
             progress.putClientProperty("JProgressBar.largeHeight", false);
             progress.setBorderPainted(false);
@@ -383,12 +425,9 @@ public final class ModernUI {
     }
 
     private static void animateWindowIn(Window window, JRootPane root) {
-        if (reduceMotion || GraphicsEnvironment.isHeadless() || !window.isShowing()
+        if (REDUCE_MOTION || GraphicsEnvironment.isHeadless() || !window.isShowing()
                 || Boolean.TRUE.equals(root.getClientProperty("modern.animatedIn"))) return;
-        // Repeated setOpacity() calls on decorated macOS windows emit native
-        // window-ordering warnings and can make accessibility inspection time
-        // out. macOS still gets the stable sidebar, tree and hover animations.
-        if (System.getProperty("os.name", "").toLowerCase().contains("mac")) return;
+        if (SystemInfo.isMacOS) return;
         root.putClientProperty("modern.animatedIn", true);
         GraphicsDevice device = window.getGraphicsConfiguration().getDevice();
         if (!device.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.TRANSLUCENT)) return;
@@ -404,12 +443,10 @@ public final class ModernUI {
             });
             timer.start();
         } catch (RuntimeException ignored) {
-            // Some window managers expose translucency but reject decorated
-            // windows. Styling remains fully functional without the fade.
+            // Styling remains fully functional without the fade.
         }
     }
 
-    /** Shared quality preset for charts, editors and generated component art. */
     public static void applyQualityRenderingHints(Graphics2D graphics) {
         graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -425,7 +462,6 @@ public final class ModernUI {
         return key == null || iconFont == null ? null : icon(key);
     }
 
-    /** Scale the original circuit symbol uniformly into the library row. */
     public static Icon componentIcon(Icon source) {
         if (source == null) return null;
         return new Icon() {
@@ -445,36 +481,51 @@ public final class ModernUI {
     }
 
     public static Icon icon(String name) {
+        return icon(name, 20);
+    }
+
+    public static Icon icon(String name, int size) {
         final String code = GLYPHS.getProperty(name);
         if (code == null || iconFont == null) throw new IllegalArgumentException("Missing icon: " + name);
         final String glyph = String.valueOf((char) Integer.parseInt(code, 16));
+        final Font sizedFont = size == 20 ? iconFont : iconFont.deriveFont((float) Math.max(12, size - 1));
         return new Icon() {
-            public int getIconWidth() { return 20; }
-            public int getIconHeight() { return 20; }
+            public int getIconWidth() { return size; }
+            public int getIconHeight() { return size; }
             public void paintIcon(Component c, Graphics graphics, int x, int y) {
                 Graphics2D g = (Graphics2D) graphics.create();
                 applyQualityRenderingHints(g);
-                g.setFont(iconFont);
+                g.setFont(sizedFont);
                 g.setColor(c == null ? ink : (c.isEnabled() ? c.getForeground() : new Color(0xB8BABD)));
                 FontMetrics fm = g.getFontMetrics();
-                g.drawString(glyph, x + (20 - fm.stringWidth(glyph)) / 2, y + (20 - fm.getHeight()) / 2 + fm.getAscent());
+                g.drawString(glyph, x + (size - fm.stringWidth(glyph)) / 2, y + (size - fm.getHeight()) / 2 + fm.getAscent());
                 g.dispose();
             }
         };
     }
 
     public static void decorate(JFrame frame, JToolBar bar, JLabel status) {
-        frame.getRootPane().putClientProperty("apple.awt.transparentTitleBar", false);
-        frame.getRootPane().putClientProperty("apple.awt.windowTitleVisible", true);
-        frame.getRootPane().putClientProperty("apple.awt.fullWindowContent", false);
-        // Leave the window's content area transparent so the native vibrancy
-        // window positioned below it can be seen through the sidebar.
-        frame.getRootPane().setOpaque(false);
-        frame.getLayeredPane().setOpaque(false);
-        frame.getLayeredPane().setBackground(new Color(0, 0, 0, 0));
-        if (frame.getContentPane() instanceof JComponent contentPane) {
-            contentPane.setOpaque(false);
-            contentPane.setBackground(new Color(0, 0, 0, 0));
+        decorate(frame, bar, status, null, null);
+    }
+
+    public static void decorate(JFrame frame, JToolBar bar, JLabel status, Action settingsAction, AbstractButton inspectorToggle) {
+        if (SystemInfo.isMacOS) {
+            frame.getRootPane().putClientProperty("apple.awt.transparentTitleBar", false);
+            frame.getRootPane().putClientProperty("apple.awt.windowTitleVisible", true);
+            frame.getRootPane().putClientProperty("apple.awt.fullWindowContent", false);
+        }
+        boolean nativeVibrancy = Vibrancy.isAvailable();
+        if (nativeVibrancy) {
+            frame.getRootPane().setOpaque(false);
+            frame.getLayeredPane().setOpaque(false);
+            frame.getLayeredPane().setBackground(new Color(0, 0, 0, 0));
+            if (frame.getContentPane() instanceof JComponent contentPane) {
+                contentPane.setOpaque(false);
+                contentPane.setBackground(new Color(0, 0, 0, 0));
+            }
+        } else if (frame.getContentPane() instanceof JComponent contentPane) {
+            contentPane.setOpaque(true);
+            contentPane.setBackground(surface);
         }
         bar.setFloatable(false);
         bar.setOpaque(true);
@@ -492,14 +543,19 @@ public final class ModernUI {
         brand.setBorder(new EmptyBorder(0, 8, 0, 22));
         bar.add(brand, 1);
         bar.add(Box.createHorizontalGlue());
-        JToggleButton motion = new JToggleButton(icon("accessibility"), reduceMotion);
-        motion.setToolTipText(words("减少动态效果（切换）", "Toggle reduced motion"));
-        motion.getAccessibleContext().setAccessibleName(words("减少动态效果", "Reduce motion"));
-        motion.addActionListener(e -> {
-            reduceMotion = motion.isSelected();
-            java.util.prefs.Preferences.userNodeForPackage(ModernUI.class).putBoolean("reduceMotion", reduceMotion);
-        });
-        bar.add(motion);
+        if (inspectorToggle != null) {
+            bar.add(inspectorToggle);
+        }
+        if (settingsAction != null) {
+            JButton settingsBtn = new JButton(icon("settings"));
+            String tip = settingsAction.getValue(Action.NAME) != null
+                    ? settingsAction.getValue(Action.NAME).toString()
+                    : words("设置", "Settings");
+            settingsBtn.setToolTipText(tip);
+            settingsBtn.getAccessibleContext().setAccessibleName(tip);
+            settingsBtn.addActionListener(settingsAction);
+            bar.add(settingsBtn);
+        }
         status.setBorder(new EmptyBorder(7, 18, 8, 18));
         status.setFont(status.getFont().deriveFont(11f));
         status.putClientProperty("modern.muted", true);
@@ -510,9 +566,10 @@ public final class ModernUI {
 
     /**
      * Makes the canvas fill the workspace while keeping status text available
-     * as a small, non-blocking overlay at the bottom-left.
+     * as a small, non-blocking overlay at the bottom-left and optional overlay
+     * widgets (such as the inline find bar) at the top-right.
      */
-    public static JComponent createCanvasWorkspace(JComponent canvas, JLabel status) {
+    public static JComponent createCanvasWorkspace(JComponent canvas, JLabel status, JComponent topOverlay) {
         JPanel workspace = new JPanel(null) {
             @Override
             public void doLayout() {
@@ -521,16 +578,29 @@ public final class ModernUI {
                 int width = Math.min(getWidth(), Math.max(1, preferred.width));
                 int height = Math.min(getHeight(), Math.max(1, preferred.height));
                 status.setBounds(0, getHeight() - height, width, height);
+                if (topOverlay != null && topOverlay.isVisible()) {
+                    Dimension ov = topOverlay.getPreferredSize();
+                    int ow = Math.min(getWidth() - 24, ov.width);
+                    int oh = ov.height;
+                    topOverlay.setBounds(Math.max(12, getWidth() - ow - 14), 12, ow, oh);
+                }
             }
         };
         workspace.setOpaque(false);
         status.setOpaque(false);
-        workspace.add(canvas);
+        if (topOverlay != null) {
+            workspace.add(topOverlay);
+        }
         workspace.add(status);
+        workspace.add(canvas);
         return workspace;
     }
 
-    private static void styleToolbarChild(Component c) {
+    public static JComponent createCanvasWorkspace(JComponent canvas, JLabel status) {
+        return createCanvasWorkspace(canvas, status, null);
+    }
+
+    public static void styleToolbarChild(Component c) {
         if (c instanceof AbstractButton) {
             AbstractButton b = (AbstractButton) c;
             b.setUI(new MotionButtonUI());
@@ -541,8 +611,6 @@ public final class ModernUI {
             b.setOpaque(false);
             b.setContentAreaFilled(false);
             b.setRolloverEnabled(true);
-            // Toolbar controls should not retain a large keyboard-focus ring
-            // after a mouse click; the hover/pressed treatment is sufficient.
             b.setFocusPainted(false);
             int width = primary ? 108 : 38;
             b.setPreferredSize(new Dimension(width, 36));
@@ -559,9 +627,6 @@ public final class ModernUI {
         panel.setMinimumSize(new Dimension(0, 0));
         panel.setPreferredSize(new Dimension(252, 500));
         panel.setBorder(new EmptyBorder(20, 14, 12, 14));
-        // Use one backing surface for the whole sidebar. Mixing an opaque
-        // Swing surface with a native vibrancy window makes the scroll area
-        // reveal the native material as a separate gray rectangle.
         boolean nativeVibrancy = Vibrancy.isAvailable();
         Color sidebarBackground = nativeVibrancy
                 ? new Color(0, 0, 0, 0)
@@ -572,7 +637,7 @@ public final class ModernUI {
         panel.setBackground(sidebarBackground);
         field.setOpaque(false);
         search.setBorder(UIManager.getBorder("TextField.border"));
-        search.putClientProperty("JTextField.placeholderText", words("搜索组件…", "Search components…"));
+        search.putClientProperty("JTextField.placeholderText", words("搜索组件… (⌘K)", "Search components…"));
         search.putClientProperty("JTextField.leadingIcon", icon("search"));
         search.getAccessibleContext().setAccessibleName(words("搜索组件", "Search components"));
         search.setPreferredSize(new Dimension(160, 36));
@@ -597,9 +662,6 @@ public final class ModernUI {
         tree.setRowHeight(34);
         tree.setBorder(new EmptyBorder(0, 0, 12, 0));
         tree.putClientProperty("JTree.wideSelection", true);
-        // Keep the tree transparent so selected rows can paint their own
-        // highlight. The viewport itself must follow the same backing mode as
-        // the parent; otherwise FlatLaf paints a solid block behind the rows.
         tree.setOpaque(false);
         JScrollPane scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, tree);
         scroll.setBorder(new EmptyBorder(0, 0, 0, 0));
@@ -607,36 +669,25 @@ public final class ModernUI {
         scroll.setBackground(sidebarBackground);
         scroll.getViewport().setOpaque(!nativeVibrancy);
         scroll.getViewport().setBackground(sidebarBackground);
-        JLabel hint = new JLabel(words("选择组件，然后单击画布放置", "Select a component, then place it"));
+        JLabel hint = new JLabel(words("单击或拖拽组件到画布放置", "Click or drag a component to place"));
         hint.setFont(hint.getFont().deriveFont(11f));
         hint.putClientProperty("modern.muted", true);
         hint.setForeground(muted);
         hint.setBorder(new EmptyBorder(14, 2, 0, 0));
         panel.add(hint, BorderLayout.SOUTH);
-        // Layer the native vibrancy effect underneath the panel. No-op on
-        // non-macOS, when the dylib is missing, or when the panel is not
-        // yet on screen.
         Vibrancy.apply(panel, Vibrancy.STYLE_SIDEBAR, 0.0);
     }
 
-    /** Used by animated Swing controls to honor the global accessibility toggle. */
     public static boolean isReduceMotion() {
-        return reduceMotion;
+        return REDUCE_MOTION;
     }
 
     public static void setSidebarVisible(JSplitPane split, boolean visible) {
         Timer old = (Timer) split.getClientProperty("modern.animation");
         if (old != null) old.stop();
 
-        // When showing, the left component must be visible *before* the divider
-        // animates out from 0, otherwise it won't paint at all and the user
-        // sees a sliding empty strip.
         if (visible) split.getLeftComponent().setVisible(true);
 
-        // Read the current divider location as the start of the animation.
-        // For a freshly-built split (first click), JSplitPane reports 0 even
-        // when we just called setDividerLocation(252) in Main; guard with the
-        // "last visible width" we cached on the previous hide.
         int from = Math.max(0, split.getDividerLocation());
         if (!visible && from <= 0) {
             Object last = split.getClientProperty("modern.sidebarWidth");
@@ -648,7 +699,7 @@ public final class ModernUI {
         int desired = saved instanceof Integer ? (Integer) saved : 252;
         int to = visible ? Math.min(desired, Math.max(220, split.getWidth() - 480)) : 0;
 
-        if (reduceMotion || !split.isShowing()) {
+        if (REDUCE_MOTION || !split.isShowing()) {
             split.setDividerLocation(to);
             split.getLeftComponent().setVisible(visible);
             return;
@@ -662,9 +713,6 @@ public final class ModernUI {
             split.setDividerLocation((int) Math.round(fromFinal + (to - fromFinal) * ease));
             if (t >= 1 || !split.isDisplayable()) {
                 timer.stop();
-                // Only hide the left component *after* the hide animation
-                // finishes so the user doesn't see content snap away at the
-                // very first frame.
                 if (!visible) split.getLeftComponent().setVisible(false);
                 split.putClientProperty("modern.animation", null);
             }
@@ -673,8 +721,8 @@ public final class ModernUI {
         timer.start();
     }
 
-    private static String words(String chinese, String english) {
-        return java.util.Locale.getDefault().getLanguage().equals("zh") ? chinese : english;
+    public static String words(String chinese, String english) {
+        return Locale.getDefault().getLanguage().equals("zh") ? chinese : english;
     }
 
     /** A bounded hover transition. No timer runs while a control is idle. */
@@ -688,7 +736,7 @@ public final class ModernUI {
             listener = e -> {
                 float to = b.isEnabled() && (b.getModel().isRollover() || b.getModel().isPressed()) ? 1 : 0;
                 if (timer != null) timer.stop();
-                if (reduceMotion) { amount = to; b.repaint(); return; }
+                if (REDUCE_MOTION) { amount = to; b.repaint(); return; }
                 float from = amount;
                 long start = System.nanoTime();
                 timer = new Timer(16, event -> {
@@ -717,10 +765,6 @@ public final class ModernUI {
                 if (b.isEnabled() && amount > 0) fill = blend(fill, darkAppearance ? Color.WHITE : new Color(0x4A4C50), amount * .12f);
                 g.setColor(b.isEnabled() ? fill : disabledPrimaryBackground());
             } else {
-                // Idle state: paint a faint, fully-opaque card so every toolbar
-                // button reads as a rounded rectangle (matching the primary
-                // "start simulation" control). Hover/pressed/selected layers
-                // stack on top of it instead of replacing it.
                 Color overlay = darkAppearance ? Color.WHITE : new Color(34, 36, 40);
                 int baseAlpha = darkAppearance ? 22 : 18;
                 int alpha = b.isSelected() ? Math.max(baseAlpha, 36)

@@ -20,6 +20,8 @@ import javax.swing.*;
 import javax.swing.tree.TreeCellRenderer;
 import javax.swing.tree.TreePath;
 import java.awt.*;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -29,18 +31,26 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Tree to select items
+ * Tree to select items, supporting click-to-place, Enter-to-pick-first-match,
+ * and drag-and-drop directly onto the circuit canvas.
  */
 public class SelectTree extends JTree {
 
+    public static final String DRAG_PREFIX = "DIGITAL_COMPONENT:";
+
     private static final int EXPANSION_ANIMATION_MS = 170;
     private static final int ANIMATION_FRAME_MS = 8;
+    private final CircuitComponent circuitComponent;
     private final ShapeFactory shapeFactory;
+    private final InsertHistory insertHistory;
     private Enumeration<TreePath> storedExpanded;
     private TreeAnimation treeAnimation;
     private Timer treeAnimationTimer;
     private boolean suppressTreeAnimation;
     private int hoverRow = -1;
+    private LibraryNode draggedNode;
+    private Point pressPoint;
+    private boolean dragStarted;
 
     /**
      * Create a new instance
@@ -52,8 +62,39 @@ public class SelectTree extends JTree {
      */
     public SelectTree(LibraryTreeModel model, CircuitComponent component, ShapeFactory shapeFactory, InsertHistory insertHistory) {
         super(model);
+        this.circuitComponent = component;
         this.shapeFactory = shapeFactory;
+        this.insertHistory = insertHistory;
         setSelectionModel(null);
+        setDragEnabled(false);
+        setTransferHandler(new TransferHandler() {
+            @Override
+            public int getSourceActions(JComponent c) {
+                return COPY;
+            }
+
+            @Override
+            protected Transferable createTransferable(JComponent c) {
+                LibraryNode node = draggedNode;
+                if (node == null || !node.isLeaf() || !node.isUnique()) return null;
+                try {
+                    ElementTypeDescription d = node.getDescription();
+                    return new StringSelection(DRAG_PREFIX + d.getName());
+                } catch (IOException e) {
+                    return null;
+                }
+            }
+
+            @Override
+            protected void exportDone(JComponent source, Transferable data, int action) {
+                if (action == COPY && draggedNode != null) {
+                    insertHistory.add(new InsertAction(draggedNode, insertHistory, circuitComponent, shapeFactory));
+                }
+                draggedNode = null;
+                dragStarted = false;
+            }
+        });
+
         setUI(new FlatTreeUI() {
             @Override
             protected boolean shouldPaintExpandControl(TreePath path, int row,
@@ -65,23 +106,29 @@ public class SelectTree extends JTree {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent mouseEvent) {
-                if (mouseEvent.getClickCount() != 1
-                        || !SwingUtilities.isLeftMouseButton(mouseEvent)) return;
+                dragStarted = false;
+                draggedNode = null;
+                pressPoint = null;
+                if (!SwingUtilities.isLeftMouseButton(mouseEvent)) return;
                 int row = rowForY(mouseEvent.getY());
                 TreePath path = row < 0 ? null : getPathForRow(row);
                 if (path != null && path.getPathCount() > 0) {
                     LibraryNode node = (LibraryNode) path.getLastPathComponent();
                     if (node.isLeaf() && node.isUnique()) {
-                        try {
-                            ElementTypeDescription d = node.getDescription();
-                            final VisualElement element = node.setWideShapeFlagTo(new VisualElement(d.getName()).setShapeFactory(shapeFactory));
-                            component.setPartToInsert(element);
-                            insertHistory.add(new InsertAction(node, insertHistory, component, shapeFactory));
-                        } catch (IOException e) {
-                            SwingUtilities.invokeLater(new ErrorMessage(Lang.get("msg_errorImportingModel_N0", node.getName())).addCause(e));
-                        }
+                        pressPoint = mouseEvent.getPoint();
+                        draggedNode = node;
                     }
                 }
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent mouseEvent) {
+                if (!dragStarted && draggedNode != null && SwingUtilities.isLeftMouseButton(mouseEvent)) {
+                    pickNode(draggedNode);
+                }
+                pressPoint = null;
+                draggedNode = null;
+                dragStarted = false;
             }
         });
         setCellRenderer(new MyCellRenderer());
@@ -90,6 +137,19 @@ public class SelectTree extends JTree {
             @Override
             public void mouseMoved(MouseEvent event) {
                 updateHoverRow(event);
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent event) {
+                if (!dragStarted && draggedNode != null && pressPoint != null) {
+                    if (pressPoint.distance(event.getPoint()) >= 6) {
+                        dragStarted = true;
+                        TransferHandler th = getTransferHandler();
+                        if (th != null) {
+                            th.exportAsDrag(SelectTree.this, event, TransferHandler.COPY);
+                        }
+                    }
+                }
             }
         });
         addMouseListener(new MouseAdapter() {
@@ -104,13 +164,36 @@ public class SelectTree extends JTree {
     }
 
     /**
-     * Handle disclosure rows before FlatTreeUI sees the event.  On macOS the
-     * UI delegate may consume a press while doing its own disclosure hit
-     * testing; an ordinary MouseListener therefore sees hover/move events but
-     * does not reliably get an actionable click.  Intercepting at the
-     * component event boundary also prevents the UI delegate and our custom
-     * full-row hit target from toggling the same path twice.
+     * Picks the first visible leaf node in the tree (used when pressing Enter
+     * in the sidebar search field).
+     *
+     * @return true if a component was found and activated for insertion
      */
+    public boolean pickFirstLeaf() {
+        for (int row = 0; row < getRowCount(); row++) {
+            TreePath path = getPathForRow(row);
+            if (path != null && path.getPathCount() > 0) {
+                Object last = path.getLastPathComponent();
+                if (last instanceof LibraryNode node && node.isLeaf() && node.isUnique()) {
+                    pickNode(node);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void pickNode(LibraryNode node) {
+        try {
+            ElementTypeDescription d = node.getDescription();
+            final VisualElement element = node.setWideShapeFlagTo(new VisualElement(d.getName()).setShapeFactory(shapeFactory));
+            circuitComponent.setPartToInsert(element);
+            insertHistory.add(new InsertAction(node, insertHistory, circuitComponent, shapeFactory));
+        } catch (IOException e) {
+            SwingUtilities.invokeLater(new ErrorMessage(Lang.get("msg_errorImportingModel_N0", node.getName())).addCause(e));
+        }
+    }
+
     @Override
     protected void processMouseEvent(MouseEvent event) {
         if (event.getID() == MouseEvent.MOUSE_PRESSED
@@ -120,11 +203,6 @@ public class SelectTree extends JTree {
             if (path != null && path.getPathCount() > 0) {
                 LibraryNode node = (LibraryNode) path.getLastPathComponent();
                 if (!node.isLeaf()) {
-                    // Every press is a toggle, including the second and later
-                    // presses of a rapid multi-click gesture. During collapse
-                    // animation the Swing model is deliberately kept expanded
-                    // for painting, so use the animation's destination as the
-                    // logical state instead of reading that temporary model.
                     setExpandedState(path, !effectiveExpandedState(path));
                     event.consume();
                     return;
@@ -141,11 +219,6 @@ public class SelectTree extends JTree {
         return isExpanded(path);
     }
 
-    /**
-     * Sets a new model to this SelectTree.
-     *
-     * @param newModel the new model
-     */
     public void setModel(LibraryTreeModel newModel) {
         LibraryTreeModel oldModel = (LibraryTreeModel) getModel();
         if (!oldModel.isFiltered() && newModel.isFiltered())
@@ -188,11 +261,6 @@ public class SelectTree extends JTree {
         }
     }
 
-    /**
-     * Animate every branch opened by the standard JTree UI. Overriding this
-     * method means mouse clicks, keyboard arrows, and accessibility actions
-     * all get the same behavior.
-     */
     @Override
     public void setExpandedState(TreePath path, boolean state) {
         TreeAnimation running = treeAnimation;
@@ -218,10 +286,6 @@ public class SelectTree extends JTree {
 
         if (state) {
             super.setExpandedState(path, true);
-            // JTree updates its row mapper synchronously. Capture the expanded
-            // layout in this event cycle instead of posting invokeLater: a
-            // rapid third press could otherwise start a collapse and then be
-            // overwritten by the stale delayed expansion callback.
             revalidate();
             TreeSnapshot after = captureSnapshot();
             if (after != null && after.rows.size() > before.rows.size())
@@ -234,8 +298,6 @@ public class SelectTree extends JTree {
                 return;
             }
 
-            // Capture the collapsed layout, then restore the expanded model
-            // while the rows animate into that layout.
             suppressTreeAnimation = true;
             try {
                 super.setExpandedState(path, false);
@@ -274,7 +336,6 @@ public class SelectTree extends JTree {
         treeAnimationTimer.start();
     }
 
-    /** Reverse an in-flight disclosure animation without snapping to an end. */
     private void reverseTreeAnimation(TreeAnimation animation) {
         long now = System.nanoTime();
         double current = Math.max(0.0, Math.min(1.0,
@@ -351,9 +412,6 @@ public class SelectTree extends JTree {
             return;
         }
 
-        // ChatGPT-style disclosure: the child list lives underneath the
-        // parent row inside a growing clipped viewport. Rows following the
-        // group move as one solid sheet, so children never float above them.
         double local = animation.progress;
         double eased = local * local * (3.0 - 2.0 * local);
         double revealed = animation.expanding ? eased : 1.0 - eased;
@@ -380,8 +438,6 @@ public class SelectTree extends JTree {
                     0, parentBottom, width, height, null);
         }
 
-        // Paint the parent and everything above it last. This is the masking
-        // layer that makes children slide out from under the disclosure row.
         g.drawImage(collapsed.image,
                 0, 0, width, parentBottom,
                 0, 0, width, parentBottom, null);
@@ -393,9 +449,6 @@ public class SelectTree extends JTree {
         if (width <= 0 || height <= 0) return null;
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
-        // FlatTreeUI expects the same non-null clip a normal RepaintManager
-        // paint supplies. Snapshot rendering is offscreen, so establish it
-        // explicitly before asking the UI delegate to paint.
         g.setClip(0, 0, width, height);
         super.paintComponent(g);
         g.dispose();
@@ -420,7 +473,6 @@ public class SelectTree extends JTree {
         int w = getWidth() - 16;
         int h = row.height - 4;
         int arc = Math.min(16, h);
-        // Keep the hover treatment flat: one quiet surface, no offset shadow.
         g.setColor(de.neemann.digital.gui.modern.ModernUI.sidebarHoverFill());
         g.fillRoundRect(x, y, w, h, arc, arc);
     }

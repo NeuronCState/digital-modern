@@ -120,48 +120,60 @@ public class ModernSmokeTest {
         if (tree.isExpanded(clickedBranch) == expandedBeforeClick)
             throw new AssertionError("Third press of multi-click did not toggle expansion");
 
-        // Exercise the real timer-driven path as well. The regular smoke run
-        // disables motion for deterministic rendering, so temporarily enable
-        // it and make the component report that it is on screen.
-        Field reduceMotion = ModernUI.class.getDeclaredField("reduceMotion");
-        reduceMotion.setAccessible(true);
-        boolean previousReduceMotion = reduceMotion.getBoolean(null);
-        reduceMotion.setBoolean(null, false);
-        try {
-            SelectTree animatedTree = new SelectTree(treeModel, circuitComponent, shapeFactory,
-                    new InsertHistory(new JToolBar(), library)) {
-                @Override public boolean isShowing() { return true; }
-                @Override public boolean isDisplayable() { return true; }
-            };
-            animatedTree.setSize(320, 520);
-            animatedTree.doLayout();
-            TreePath animatedBranch = null;
-            Rectangle animatedBounds = null;
-            for (int row = 0; row < animatedTree.getRowCount(); row++) {
-                TreePath path = animatedTree.getPathForRow(row);
-                if (path != null && !treeModel.isLeaf(path.getLastPathComponent())) {
-                    animatedBranch = path;
-                    animatedBounds = animatedTree.getRowBounds(row);
-                    break;
-                }
+        // Exercise the real timer-driven disclosure animation path.
+        SelectTree animatedTree = new SelectTree(treeModel, circuitComponent, shapeFactory,
+                new InsertHistory(new JToolBar(), library)) {
+            @Override public boolean isShowing() { return true; }
+            @Override public boolean isDisplayable() { return true; }
+        };
+        animatedTree.setSize(320, 520);
+        animatedTree.doLayout();
+        TreePath animatedBranch = null;
+        Rectangle animatedBounds = null;
+        for (int row = 0; row < animatedTree.getRowCount(); row++) {
+            TreePath path = animatedTree.getPathForRow(row);
+            if (path != null && !treeModel.isLeaf(path.getLastPathComponent())) {
+                animatedBranch = path;
+                animatedBounds = animatedTree.getRowBounds(row);
+                break;
             }
-            if (animatedBranch == null || animatedBounds == null)
-                throw new AssertionError("No animated library folder row found");
-            boolean animatedInitial = animatedTree.isExpanded(animatedBranch);
-            dispatchMouseClicks(animatedTree, animatedBounds, 3);
-            Thread.sleep(400);
-            SwingUtilities.invokeAndWait(() -> { });
-            if (animatedTree.isExpanded(animatedBranch) == animatedInitial)
-                throw new AssertionError("Three rapid animated presses did not end at the toggled state");
-
-            dispatchMouseClicks(animatedTree, animatedBounds, 2);
-            Thread.sleep(400);
-            SwingUtilities.invokeAndWait(() -> { });
-            if (animatedTree.isExpanded(animatedBranch) == animatedInitial)
-                throw new AssertionError("Two more rapid animated presses did not preserve the toggled state");
-        } finally {
-            reduceMotion.setBoolean(null, previousReduceMotion);
         }
+        if (animatedBranch == null || animatedBounds == null)
+            throw new AssertionError("No animated library folder row found");
+        boolean animatedInitial = animatedTree.isExpanded(animatedBranch);
+        dispatchMouseClicks(animatedTree, animatedBounds, 3);
+        Thread.sleep(400);
+        SwingUtilities.invokeAndWait(() -> { });
+        if (animatedTree.isExpanded(animatedBranch) == animatedInitial)
+            throw new AssertionError("Three rapid animated presses did not end at the toggled state");
+
+        dispatchMouseClicks(animatedTree, animatedBounds, 2);
+        Thread.sleep(400);
+        SwingUtilities.invokeAndWait(() -> { });
+        if (animatedTree.isExpanded(animatedBranch) == animatedInitial)
+            throw new AssertionError("Two more rapid animated presses did not preserve the toggled state");
+
+        // Verify Modern UX components (Inspector, FindBar, TabBar, AutoSave, Redo Shift+Z)
+        SwingUtilities.invokeAndWait(() -> {
+            de.neemann.digital.gui.modern.InlineFindBar findBar = new de.neemann.digital.gui.modern.InlineFindBar(circuitComponent);
+            findBar.openBar();
+            findBar.closeBar();
+            de.neemann.digital.gui.modern.ModernInspectorPanel inspector = new de.neemann.digital.gui.modern.ModernInspectorPanel(circuitComponent, library);
+            inspector.refresh();
+            de.neemann.digital.gui.modern.CircuitTabBar tabBar = new de.neemann.digital.gui.modern.CircuitTabBar(i -> {}, i -> {}, () -> {});
+            tabBar.setTabs(java.util.Collections.singletonList(new de.neemann.digital.gui.modern.CircuitTabBar.TabInfo() {
+                @Override public String getTitle() { return "Test"; }
+                @Override public boolean isModified() { return true; }
+                @Override public String getToolTip() { return "Test.dig"; }
+            }), 0);
+            if (circuitComponent.getActionMap().get("modernRedoShiftZ") == null)
+                throw new AssertionError("Cmd/Ctrl+Shift+Z redo binding missing");
+        });
+        de.neemann.digital.gui.modern.AutoSaveManager asm = new de.neemann.digital.gui.modern.AutoSaveManager();
+        asm.saveDraft(new Circuit(), null);
+        if (de.neemann.digital.gui.modern.AutoSaveManager.findRecoveryDrafts().isEmpty())
+            throw new AssertionError("AutoSaveManager did not persist draft");
+        asm.clearDraft();
         treeModel.close();
         int suites = 0;
         for (String name : new String[]{"FullAdder", "HalfAdder", "FullSub", "Xor1"}) {
