@@ -20,13 +20,13 @@ env:
 jobs:
   build-macos:
     name: Build macOS (arm64 + JDK 21)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -92,7 +92,7 @@ jobs:
           (cd dist_out && COPYFILE_DISABLE=1 ditto -c -k --sequesterRsrc --keepParent Digital.app ../Digital-modern-macos-arm64.zip)
           ls -lh Digital-modern-macos-arm64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Digital-modern-macos-arm64
           path: Digital-modern-macos-arm64.zip
@@ -101,11 +101,11 @@ jobs:
     name: Build Windows (x64 + JDK 21)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -114,20 +114,20 @@ jobs:
 
       - name: Determine version
         id: ver
-        shell: pwsh
+        shell: bash
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            "tag=${{ github.event.inputs.tag }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          } else {
-            "tag=${{ github.ref_name }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          }
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build Digital fat-jar with Maven
-        shell: pwsh
+        shell: bash
         run: |
-          mvn -B -f source/pom.xml -Pno-git-rev `
-            -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip `
-            "-Dgit.commit.id.describe=${{ steps.ver.outputs.tag }}" `
+          mvn -B -f source/pom.xml -Pno-git-rev \
+            -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip \
+            -Dgit.commit.id.describe="${{ steps.ver.outputs.tag }}" \
             package
 
       - name: Package Windows self-contained zip with JDK 21 runtime
@@ -146,6 +146,7 @@ jobs:
             --add-modules "$env:JLINK_MODULES" `
             --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
             --output build_win\Digital\runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           @(
             'Set WshShell = CreateObject("WScript.Shell")'
@@ -165,7 +166,7 @@ jobs:
           Compress-Archive -Path build_win\Digital -DestinationPath Digital-modern-windows-x64.zip
           Get-Item Digital-modern-windows-x64.zip | Select-Object Name, Length
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Digital-modern-windows-x64
           path: Digital-modern-windows-x64.zip
@@ -174,11 +175,11 @@ jobs:
     name: Build Linux (x64 + JDK 21) & Portable JAR
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -243,12 +244,12 @@ jobs:
           (cd build_jar && zip -rq ../Digital-modern-portable-jar.zip Digital)
           ls -lh Digital-modern-linux-x64.zip Digital-modern-portable-jar.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Digital-modern-linux-x64
           path: Digital-modern-linux-x64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Digital-modern-portable-jar
           path: Digital-modern-portable-jar.zip
