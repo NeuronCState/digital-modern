@@ -284,7 +284,7 @@ cmd_jlink() {
     log "repackaging app + dependencies into modern/dist/Digital-app/..."
     mkdir -p modern/dist/Digital-app/lib
     cp -r modern/dist/runtime/* modern/dist/Digital-app/
-    cp target/digital-1.0-SNAPSHOT.jar modern/dist/Digital-app/lib/
+    cp target/digital-1.0.0.jar modern/dist/Digital-app/lib/
     cp modern/lib/flatlaf-3.7.jar modern/dist/Digital-app/lib/
     # Copy the native vibrancy dylib if it was built (macOS host only).
     if [[ -f modern/dist/native/libDigitalVibrancy.dylib ]]; then
@@ -313,7 +313,7 @@ _stage_jar_for_jpackage() {
     # makes a successful .app silently contain stale UI classes.
     cmd_jar
     [[ -f modern/lib/flatlaf-3.7.jar ]] || fail "modern/lib/flatlaf-3.7.jar missing"
-    [[ -f target/digital-1.0-SNAPSHOT.jar ]] || cmd_jlink  # ensures classes
+    [[ -f target/digital-1.0.0.jar ]] || cmd_jlink  # ensures classes
     local JDK; JDK=$(detect_jdk) || fail "JDK 21 not found"
     rm -rf .build/staging
     mkdir -p .build/staging
@@ -448,7 +448,7 @@ cmd_app() {
         --main-jar Digital.jar \
         --main-class de.neemann.digital.gui.Main \
         --icon modern/assets/Digital.icns \
-        --app-version "1.31.0" \
+        --app-version "1.0.0" \
         --vendor "Digital" \
         --description "Digital — a digital logic designer and circuit simulator" \
         --copyright "© 2026 Digital contributors" \
@@ -497,10 +497,10 @@ cmd_dmg() {
         -srcfolder modern/dist/Digital.app \
         -ov \
         -format UDZO \
-        modern/dist/Digital-1.31.0.dmg >/dev/null
-    if [[ -f modern/dist/Digital-1.31.0.dmg ]]; then
-        local size; size=$(du -sh modern/dist/Digital-1.31.0.dmg | cut -f1)
-        ok "modern/dist/Digital-1.31.0.dmg ($size) — drag to /Applications"
+        modern/dist/Digital-1.0.0.dmg >/dev/null
+    if [[ -f modern/dist/Digital-1.0.0.dmg ]]; then
+        local size; size=$(du -sh modern/dist/Digital-1.0.0.dmg | cut -f1)
+        ok "modern/dist/Digital-1.0.0.dmg ($size) — drag to /Applications"
     else
         warn "jpackage dmg produced, check modern/dist/"
         ls modern/dist/*.dmg 2>/dev/null
@@ -517,7 +517,7 @@ cmd_native() {
     (cd source && JAVA_HOME="$JDK" "$MVN" -B -Dcheckstyle.skip -Denforcer.skip \
         -Djacoco.skip -Dmaven.javadoc.skip -Dgit.commit.id.describe=v0.31-modern package >/dev/null)
     log "native-image (this takes ~1 min, produces ~54 MB binary)..."
-    local CP="target/digital-1.0-SNAPSHOT.jar"
+    local CP="target/digital-1.0.0.jar"
     CP+=":$HOME/.m2/repository/com/formdev/flatlaf/3.7/flatlaf-3.7.jar"
     CP+=":$HOME/.m2/repository/com/thoughtworks/xstream/xstream/1.4.21/xstream-1.4.21.jar"
     CP+=":$HOME/.m2/repository/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"

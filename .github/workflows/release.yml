@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.31-modern)'
+        description: 'Release tag name (e.g. v1.0.0)'
         required: true
-        default: 'v0.31-modern'
+        default: 'v1.0.0'
 
 permissions:
   contents: write
@@ -76,7 +76,7 @@ jobs:
             --main-jar Digital.jar \
             --main-class de.neemann.digital.gui.Main \
             --icon modern/assets/Digital.icns \
-            --app-version "1.31.0" \
+            --app-version "1.0.0" \
             --vendor "Digital" \
             --description "Digital — a digital logic designer and circuit simulator" \
             --add-modules "$JLINK_MODULES" \
@@ -95,13 +95,17 @@ jobs:
           codesign --force --deep --sign - dist_out/Digital.app
           codesign --verify --deep --strict dist_out/Digital.app
 
-          (cd dist_out && COPYFILE_DISABLE=1 ditto -c -k --sequesterRsrc --keepParent Digital.app ../Digital-modern-macos-arm64.zip)
-          ls -lh Digital-modern-macos-arm64.zip
+          rm -rf dmg_stage Digital-modern-macos-arm64.dmg
+          mkdir -p dmg_stage
+          ditto dist_out/Digital.app dmg_stage/Digital.app
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "Digital" -srcfolder dmg_stage -ov -format UDZO Digital-modern-macos-arm64.dmg
+          ls -lh Digital-modern-macos-arm64.dmg
 
       - uses: actions/upload-artifact@v6
         with:
           name: Digital-modern-macos-arm64
-          path: Digital-modern-macos-arm64.zip
+          path: Digital-modern-macos-arm64.dmg
 
   build-windows:
     name: Build Windows (x64 + JDK 21)
@@ -159,7 +163,7 @@ jobs:
             --main-jar Digital.jar `
             --main-class de.neemann.digital.gui.Main `
             --icon modern\assets\Digital.ico `
-            --app-version "1.31.0" `
+            --app-version "1.0.0" `
             --vendor "Digital" `
             --description "Digital — a digital logic designer and circuit simulator" `
             --add-modules "$env:JLINK_MODULES" `
@@ -287,9 +291,10 @@ jobs:
           generate_release_notes: true
           body: |
             ## 下载说明 / Downloads
-            - **macOS (Apple Silicon, 内置 JDK 21)**: 下载 `Digital-modern-macos-arm64.zip`，解压后双击 `Digital.app`（首次打开若提示未签名，右键 → 打开即可）。
+            - **macOS (Apple Silicon, 内置 JDK 21)**: 下载 `Digital-modern-macos-arm64.dmg`，打开后将 `Digital.app` 拖入 `Applications`（首次打开若提示未签名，右键 → 打开即可）。
             - **Windows (x64, 内置 JDK 21)**: 下载 `Digital-modern-windows-x64.zip`，解压后直接双击 `Digital\Digital.exe`（带原生图标、无黑框）。
             - **Linux (x64, 内置 JDK 21)**: 下载 `Digital-modern-linux-x64.zip`，解压后运行 `./Digital.sh`。
             - **通用便携 JAR（需本机 Java 21）**: 下载 `Digital-modern-portable-jar.zip`，解压后双击 `Digital.jar` 或运行 `java -jar Digital.jar`。
           files: |
+            release-assets/*.dmg
             release-assets/*.zip
