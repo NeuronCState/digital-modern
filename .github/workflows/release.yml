@@ -31,6 +31,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: source/pom.xml
 
       - name: Determine version
         id: ver
@@ -48,7 +49,7 @@ jobs:
 
       - name: Build Digital fat-jar with Maven
         run: |
-          mvn -B -f source/pom.xml \
+          mvn -B -f source/pom.xml -Pno-git-rev \
             -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip \
             -Dgit.commit.id.describe="${{ steps.ver.outputs.tag }}" \
             package
@@ -109,6 +110,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: source/pom.xml
 
       - name: Determine version
         id: ver
@@ -123,7 +125,7 @@ jobs:
       - name: Build Digital fat-jar with Maven
         shell: pwsh
         run: |
-          mvn -B -f source/pom.xml `
+          mvn -B -f source/pom.xml -Pno-git-rev `
             -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip `
             "-Dgit.commit.id.describe=${{ steps.ver.outputs.tag }}" `
             package
@@ -181,6 +183,7 @@ start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.j
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: source/pom.xml
 
       - name: Determine version
         id: ver
@@ -193,7 +196,7 @@ start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.j
 
       - name: Build Digital fat-jar with Maven
         run: |
-          mvn -B -f source/pom.xml \
+          mvn -B -f source/pom.xml -Pno-git-rev \
             -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip \
             -Dgit.commit.id.describe="${{ steps.ver.outputs.tag }}" \
             package
