@@ -83,3 +83,15 @@ nbactions.xml
 .project
 .settings
 .vscode
+# Digital Modern local build / toolchain / macOS metadata
+.build/
+.runtime/
+modern/dist/
+modern/lib/
+modern/vendor/
+modern/screenshots/
+modern/resources/
+*.app/
+/Digital.jar
+.DS_Store
+._*
