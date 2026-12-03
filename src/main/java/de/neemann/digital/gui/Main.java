@@ -163,6 +163,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
     private JTextField sidebarSearchField;
     private JCheckBoxMenuItem sidebarTreeCheckBox;
     private de.neemann.digital.gui.modern.InlineFindBar inlineFindBar;
+    private de.neemann.digital.gui.modern.TouchOverlayBar touchOverlayBar;
     private de.neemann.digital.gui.modern.ModernInspectorPanel inspectorPanel;
     private JSplitPane rightInspectorSplit;
     private JToggleButton inspectorToggleButton;
@@ -306,6 +307,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         tabBar.setTabs(tabs, activeTabIndex);
 
         inlineFindBar = new de.neemann.digital.gui.modern.InlineFindBar(circuitComponent);
+        touchOverlayBar = new de.neemann.digital.gui.modern.TouchOverlayBar(circuitComponent);
         inspectorPanel = new de.neemann.digital.gui.modern.ModernInspectorPanel(circuitComponent, library);
         circuitComponent.addSelectionListener(() -> {
             if (inspectorPanel != null) inspectorPanel.refresh();
@@ -460,7 +462,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 centerArea.setOpaque(false);
                 if (tabBar != null) centerArea.add(tabBar, BorderLayout.NORTH);
                 centerArea.add(de.neemann.digital.gui.modern.ModernUI
-                        .createCanvasWorkspace(circuitScrollPanel, statusLabel, inlineFindBar), BorderLayout.CENTER);
+                        .createCanvasWorkspace(circuitScrollPanel, statusLabel, inlineFindBar, touchOverlayBar), BorderLayout.CENTER);
 
                 rightInspectorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, centerArea, inspectorPanel);
                 rightInspectorSplit.setContinuousLayout(true);

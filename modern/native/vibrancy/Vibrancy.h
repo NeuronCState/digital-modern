@@ -75,6 +75,21 @@ void  dv_vibrancy_set_window_transparent(void *windowHandle, int transparent);
  * with this handle are valid. */
 void  dv_vibrancy_detach(DVHandle handle);
 
+/* Native macOS trackpad pinch-to-zoom (NSEventMaskMagnify) callback.
+ * magnification is the incremental gesture delta (e.g. +0.04 zooms in ~4%),
+ * and (x, y) is the cursor position in the host content view's local space
+ * with top-left origin (matching Swing's JRootPane coordinates). */
+typedef void (*DVMagnifyCallback)(double magnification, double x, double y);
+
+/* Installs a local AppKit event monitor for trackpad pinch-to-zoom events
+ * targeting hostWindow. Returns an opaque monitor handle to pass to
+ * dv_magnify_detach(), or NULL on failure. */
+void *dv_magnify_attach(void *hostWindow, DVMagnifyCallback callback);
+
+/* Removes a magnification monitor installed by dv_magnify_attach().
+ * Safe to call with NULL. */
+void  dv_magnify_detach(void *monitorHandle);
+
 #ifdef __cplusplus
 }
 #endif

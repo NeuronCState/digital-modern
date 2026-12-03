@@ -259,11 +259,11 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         setFocusable(true);
 
         addMouseWheelListener(e -> {
-            // On macOS, two-finger smooth trackpad scrolling without Cmd/Ctrl
-            // reports wheelRotation == 0 and fractional preciseWheelRotation:
-            // pan the canvas smoothly instead of zooming unexpectedly.
-            if (!e.isMetaDown() && !e.isControlDown()
-                    && Screen.isMac() && e.getWheelRotation() == 0) {
+            // Two-finger smooth trackpad/touchscreen scrolling without Cmd/Ctrl
+            // reports wheelRotation == 0 and fractional preciseWheelRotation on
+            // both macOS and Windows Precision Touchpads: pan smoothly instead
+            // of zooming unexpectedly.
+            if (!e.isMetaDown() && !e.isControlDown() && e.getWheelRotation() == 0) {
                 double scroll = e.getPreciseWheelRotation();
                 if (scroll != 0) {
                     double s = transform.getScaleX();
@@ -279,26 +279,21 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 }
                 return;
             }
+            // Windows Precision Touchpad & Touchscreen pinch-to-zoom arrives as
+            // Ctrl+MouseWheel with fractional preciseWheelRotation.
             final double f;
-            if (e.isMetaDown() || e.isControlDown() || e.getWheelRotation() == 0) {
+            if (e.isMetaDown() || e.isControlDown()) {
                 double notches = e.getPreciseWheelRotation();
                 if (notches == 0) notches = e.getWheelRotation();
-                f = Math.pow(0.95, notches);
+                f = Math.pow(0.93, notches);
             } else {
                 f = Math.pow(0.95, e.getWheelRotation());
             }
-            if (scalingValid(f)) {
-                Vector pos = getPosVector(e);
-                transform.translate(pos.x, pos.y);
-                transform.scale(f, f);
-                transform.translate(-pos.x, -pos.y);
-                isManualScale = true;
-                if (circuitScrollPanel != null)
-                    circuitScrollPanel.transformChanged(transform);
-                updateStatusSummary();
-                graphicHasChanged();
-            }
+            zoomAt(e.getX(), e.getY(), f);
         });
+
+        // Native macOS trackpad pinch-to-zoom via AppKit NSEventMaskMagnify
+        de.neemann.digital.gui.modern.Vibrancy.attachPinchZoom(this, (scaleFactor, x, y) -> zoomAt(x, y, scaleFactor));
 
         addComponentListener(new ComponentAdapter() {
             @Override
@@ -1529,7 +1524,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         Vector snapped = raster(pos);
         Pin found = null;
         Vector foundPos = null;
-        if (pos.sub(snapped).len() <= SIZE * 0.85) {
+        double snapRadius = de.neemann.digital.gui.modern.ModernUI.isTouchMode() ? SIZE * 1.25 : SIZE * 0.85;
+        if (pos.sub(snapped).len() <= snapRadius) {
             Circuit circuit = getCircuitOrShallowCopy();
             VisualElement ve = circuit.getElementAt(pos);
             if (ve != null) {
@@ -2423,23 +2419,76 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         }
     }
 
+    /**
+     * Smoothly zooms the circuit around a specific component-space point
+     * (used by native macOS pinch-to-zoom, Windows touchpad/touchscreen pinch,
+     * and wheel zoom).
+     */
+    public void zoomAt(int componentX, int componentY, double factor) {
+        double f = Math.max(0.5, Math.min(2.0, factor));
+        if (!scalingValid(f)) return;
+        Vector pos = getPosVector(componentX, componentY);
+        transform.translate(pos.x, pos.y);
+        transform.scale(f, f);
+        transform.translate(-pos.x, -pos.y);
+        isManualScale = true;
+        if (circuitScrollPanel != null)
+            circuitScrollPanel.transformChanged(transform);
+        updateStatusSummary();
+        graphicHasChanged();
+    }
+
     private class MouseDispatcher extends MouseAdapter implements MouseMotionListener {
         private Vector pos;
         private boolean isMoved;
         private int statusX;
         private int statusY;
+        private javax.swing.Timer longPressTimer;
+        private MouseEvent longPressEvent;
+        private boolean longPressTriggered;
+
+        private void cancelLongPress() {
+            if (longPressTimer != null) {
+                longPressTimer.stop();
+            }
+            longPressEvent = null;
+        }
 
         @Override
         public void mousePressed(MouseEvent e) {
             hadFocusAtClick = hasFocus() || (parent != null && parent.hasMouseFocus());
             pos = new Vector(e.getX(), e.getY());
             isMoved = false;
+            longPressTriggered = false;
+            cancelLongPress();
+            if (SwingUtilities.isLeftMouseButton(e) && !e.isPopupTrigger()
+                    && !GraphicsEnvironment.isHeadless()
+                    && activeMouseController == mouseNormal && !isLocked()) {
+                longPressEvent = e;
+                if (longPressTimer == null) {
+                    longPressTimer = new javax.swing.Timer(550, ev -> {
+                        if (longPressEvent != null && !isMoved && activeMouseController == mouseNormal && !isLocked()) {
+                            longPressTriggered = true;
+                            MouseEvent trigger = longPressEvent;
+                            longPressEvent = null;
+                            showContextMenu(trigger);
+                        }
+                    });
+                    longPressTimer.setRepeats(false);
+                }
+                longPressTimer.restart();
+            }
             requestFocusInWindow();
             activeMouseController.pressed(e);
         }
 
         @Override
         public void mouseReleased(MouseEvent e) {
+            cancelLongPress();
+            if (longPressTriggered) {
+                longPressTriggered = false;
+                return;
+            }
             activeMouseController.released(e);
             if (!(wasMoved(e) || isMoved))
                 activeMouseController.clicked(e);
@@ -2448,8 +2497,10 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         private boolean wasMoved(MouseEvent e) {
             if (pos == null) // seems to happen in very rare cases
                 return false;
+            int threshold = de.neemann.digital.gui.modern.ModernUI.isTouchMode()
+                    ? Math.max(DRAG_DISTANCE, 12) : DRAG_DISTANCE;
             Vector d = new Vector(e.getX(), e.getY()).sub(pos);
-            return Math.abs(d.x) > DRAG_DISTANCE || Math.abs(d.y) > DRAG_DISTANCE;
+            return Math.abs(d.x) > threshold || Math.abs(d.y) > threshold;
         }
 
         @Override
@@ -2478,6 +2529,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         public void mouseExited(MouseEvent e) {
+            cancelLongPress();
             if (hoveredPin != null) {
                 hoveredPin = null;
                 hoveredPinPos = null;
@@ -2495,6 +2547,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         public void mouseDragged(MouseEvent e) {
             lastMousePos = new Vector(e.getX(), e.getY());
             if (wasMoved(e) || isMoved) {
+                cancelLongPress();
                 isMoved = true;
                 if (!activeMouseController.dragged(e)) {
                     // if active mouse controller does not handle the drag, move the circuit instead.

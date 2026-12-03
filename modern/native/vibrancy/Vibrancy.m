@@ -266,3 +266,59 @@ void dv_vibrancy_detach(DVHandle handle) {
         }
     });
 }
+
+/* ---------- native trackpad pinch-to-zoom ------------------------------ */
+
+struct DVMagnifyHandleImpl {
+    id monitor;
+    NSWindow *hostWindow;
+    DVMagnifyCallback callback;
+};
+
+void *dv_magnify_attach(void *hostWindowHandle, DVMagnifyCallback callback) {
+    if (hostWindowHandle == NULL || callback == NULL) return NULL;
+    struct DVMagnifyHandleImpl *h = (struct DVMagnifyHandleImpl *)calloc(1, sizeof(*h));
+    if (h == NULL) return NULL;
+    h->hostWindow = (__bridge NSWindow *)hostWindowHandle;
+    h->callback = callback;
+    DVRunAsyncOnMainQueue(^{
+        @autoreleasepool {
+            h->monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMagnify
+                handler:^NSEvent *(NSEvent *event) {
+                    if (event == nil || [event window] != h->hostWindow) {
+                        return event;
+                    }
+                    double delta = (double)[event magnification];
+                    if (delta == 0.0) return event;
+                    NSView *content = [h->hostWindow contentView];
+                    if (content == nil) return event;
+                    NSPoint ptInWindow = [event locationInWindow];
+                    NSPoint ptInContent = [content convertPoint:ptInWindow fromView:nil];
+                    CGFloat x = ptInContent.x;
+                    CGFloat y = DVAdjustYForContentView(content, ptInContent.y, 0.0);
+                    DVMagnifyCallback cb = h->callback;
+                    if (cb != NULL) {
+                        cb(delta, (double)x, (double)y);
+                    }
+                    return event;
+                }];
+        }
+    });
+    return (void *)h;
+}
+
+void dv_magnify_detach(void *monitorHandle) {
+    if (monitorHandle == NULL) return;
+    struct DVMagnifyHandleImpl *h = (struct DVMagnifyHandleImpl *)monitorHandle;
+    DVRunAsyncOnMainQueue(^{
+        @autoreleasepool {
+            h->callback = NULL;
+            if (h->monitor != nil) {
+                [NSEvent removeMonitor:h->monitor];
+                h->monitor = nil;
+            }
+            h->hostWindow = nil;
+            free(h);
+        }
+    });
+}

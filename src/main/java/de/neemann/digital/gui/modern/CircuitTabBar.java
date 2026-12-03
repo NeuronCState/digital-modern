@@ -27,6 +27,8 @@ public final class CircuitTabBar extends JPanel {
     private final IntConsumer onSelect;
     private final IntConsumer onClose;
     private final Runnable onNewTab;
+    private List<? extends TabInfo> lastTabs;
+    private int lastActiveIndex;
 
     public CircuitTabBar(IntConsumer onSelect, IntConsumer onClose, Runnable onNewTab) {
         super(new BorderLayout());
@@ -60,9 +62,16 @@ public final class CircuitTabBar extends JPanel {
             if (this.onNewTab != null) this.onNewTab.run();
         });
         add(addBtn, BorderLayout.EAST);
+        ModernUI.addTouchModeListener(() -> {
+            int p = ModernUI.isTouchMode() ? 8 : 4;
+            addBtn.setBorder(new EmptyBorder(p, 12, p, 12));
+            if (lastTabs != null) setTabs(lastTabs, lastActiveIndex);
+        });
     }
 
     public void setTabs(List<? extends TabInfo> tabs, int activeIndex) {
+        this.lastTabs = tabs;
+        this.lastActiveIndex = activeIndex;
         tabsContainer.removeAll();
         boolean showClose = tabs.size() > 1;
         for (int i = 0; i < tabs.size(); i++) {
@@ -113,25 +122,26 @@ public final class CircuitTabBar extends JPanel {
                 super.paintComponent(graphics);
             }
         };
+        boolean touch = ModernUI.isTouchMode();
         chip.setOpaque(false);
-        chip.setBorder(new EmptyBorder(2, 8, 2, showClose ? 4 : 10));
+        chip.setBorder(new EmptyBorder(touch ? 6 : 2, touch ? 12 : 8, touch ? 6 : 2, showClose ? (touch ? 6 : 4) : 12));
         chip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         if (info.getToolTip() != null) chip.setToolTipText(info.getToolTip());
 
         String text = (info.isModified() ? "● " : "") + info.getTitle();
         JLabel lbl = new JLabel(text);
-        lbl.setFont(lbl.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, 12f));
+        lbl.setFont(lbl.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, touch ? 13f : 12f));
         lbl.setForeground(active ? ModernUI.ink() : ModernUI.muted());
         chip.add(lbl);
 
         if (showClose) {
             JButton closeBtn = new JButton("×");
-            closeBtn.setFont(closeBtn.getFont().deriveFont(Font.PLAIN, 13f));
+            closeBtn.setFont(closeBtn.getFont().deriveFont(Font.PLAIN, touch ? 16f : 13f));
             closeBtn.setForeground(ModernUI.muted());
             closeBtn.setFocusable(false);
             closeBtn.setOpaque(false);
             closeBtn.setContentAreaFilled(false);
-            closeBtn.setBorder(new EmptyBorder(0, 4, 0, 4));
+            closeBtn.setBorder(new EmptyBorder(touch ? 2 : 0, touch ? 8 : 4, touch ? 2 : 0, touch ? 8 : 4));
             closeBtn.setToolTipText(ModernUI.words("关闭标签页", "Close Tab"));
             closeBtn.addActionListener(e -> onClose.accept(index));
             chip.add(closeBtn);

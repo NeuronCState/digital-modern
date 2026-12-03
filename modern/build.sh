@@ -179,6 +179,7 @@ cmd_jar() {
         src/main/java/de/neemann/digital/gui/modern/ModernInspectorPanel.java \
         src/main/java/de/neemann/digital/gui/modern/CircuitTabBar.java \
         src/main/java/de/neemann/digital/gui/modern/AutoSaveManager.java \
+        src/main/java/de/neemann/digital/gui/modern/TouchOverlayBar.java \
         src/main/java/de/neemann/gui/IconCreator.java \
         src/main/java/de/neemann/gui/Mouse.java \
         src/main/java/de/neemann/gui/MyFileChooser.java \

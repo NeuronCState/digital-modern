@@ -168,6 +168,20 @@ public class ModernSmokeTest {
             }), 0);
             if (circuitComponent.getActionMap().get("modernRedoShiftZ") == null)
                 throw new AssertionError("Cmd/Ctrl+Shift+Z redo binding missing");
+            boolean origTouch = ModernUI.isTouchMode();
+            try {
+                ModernUI.setTouchMode(true);
+                de.neemann.digital.gui.modern.TouchOverlayBar touchBar =
+                        new de.neemann.digital.gui.modern.TouchOverlayBar(circuitComponent);
+                if (!touchBar.isVisible())
+                    throw new AssertionError("TouchOverlayBar should be visible in touch mode");
+                ModernUI.setTouchMode(false);
+                if (touchBar.isVisible())
+                    throw new AssertionError("TouchOverlayBar should hide when touch mode is off");
+                circuitComponent.zoomAt(100, 100, 1.15);
+            } finally {
+                ModernUI.setTouchMode(origTouch);
+            }
         });
         de.neemann.digital.gui.modern.AutoSaveManager asm = new de.neemann.digital.gui.modern.AutoSaveManager();
         asm.saveDraft(new Circuit(), null);

@@ -5,6 +5,7 @@
  */
 package de.neemann.digital.gui.modern;
 
+import com.sun.jna.Callback;
 import com.sun.jna.Library;
 import com.sun.jna.Native;
 import com.sun.jna.Platform;
@@ -66,6 +67,14 @@ public final class Vibrancy {
     private static final String DISABLE_FLAG = "digital.disableNativeVibrancy";
     private static final String PREF_KEY = "vibrancyEnabled";
 
+    public interface PinchListener {
+        void onPinch(double scaleFactor, int componentX, int componentY);
+    }
+
+    private interface DVMagnifyCallback extends Callback {
+        void invoke(double magnification, double x, double y);
+    }
+
     private interface Dylib extends Library {
         Pointer dv_vibrancy_attach(Pointer window, int style, double cornerRadius);
         void     dv_vibrancy_set_frame(Pointer handle, double x, double y, double w, double h);
@@ -75,6 +84,8 @@ public final class Vibrancy {
         void     dv_vibrancy_set_window_transparent(Pointer window, int transparent);
         void     dv_vibrancy_detach(Pointer handle);
         int      dv_vibrancy_has_glass();
+        Pointer  dv_magnify_attach(Pointer window, DVMagnifyCallback callback);
+        void     dv_magnify_detach(Pointer monitorHandle);
     }
 
     /**
@@ -262,6 +273,81 @@ public final class Vibrancy {
             } catch (Throwable ignored) { }
             a.handle = null;
         }
+    }
+
+    /**
+     * Attaches a native macOS trackpad pinch-to-zoom (NSEventMaskMagnify)
+     * listener to {@code target}. No-op on non-macOS platforms or when the
+     * native dylib is not loaded.
+     */
+    public static void attachPinchZoom(JComponent target, PinchListener listener) {
+        if (target == null || listener == null || DYLIB == null) return;
+        synchronized (PINCH_ACTIVE) {
+            if (PINCH_ACTIVE.containsKey(target)) return;
+        }
+        PinchActive pa = new PinchActive();
+        pa.listener = listener;
+        pa.callback = (magnification, x, y) -> SwingUtilities.invokeLater(() -> {
+            if (!target.isShowing()) return;
+            Window w = SwingUtilities.getWindowAncestor(target);
+            if (!(w instanceof RootPaneContainer rpc)) return;
+            JRootPane root = rpc.getRootPane();
+            Point local = SwingUtilities.convertPoint(root, (int) Math.round(x), (int) Math.round(y), target);
+            if (local.x < 0 || local.y < 0 || local.x > target.getWidth() || local.y > target.getHeight()) return;
+            double factor = Math.max(0.5, Math.min(2.0, 1.0 + magnification));
+            if (factor != 1.0) pa.listener.onPinch(factor, local.x, local.y);
+        });
+        Runnable tryAttach = () -> {
+            if (pa.handle != null || !target.isShowing()) return;
+            Window w = SwingUtilities.getWindowAncestor(target);
+            if (w == null) return;
+            Pointer nsWin = nsWindowPointer(w);
+            if (nsWin == null) return;
+            try {
+                pa.handle = DYLIB.dv_magnify_attach(nsWin, pa.callback);
+                pa.window = w;
+                pa.windowListener = new WindowAdapter() {
+                    @Override public void windowClosing(WindowEvent e) { detachPinchZoom(target); }
+                };
+                w.addWindowListener(pa.windowListener);
+            } catch (Throwable ignored) { }
+        };
+        pa.hierarchyListener = e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && target.isShowing()) {
+                SwingUtilities.invokeLater(tryAttach);
+            }
+        };
+        target.addHierarchyListener(pa.hierarchyListener);
+        synchronized (PINCH_ACTIVE) {
+            PINCH_ACTIVE.put(target, pa);
+        }
+        if (target.isShowing()) SwingUtilities.invokeLater(tryAttach);
+    }
+
+    /** Detaches a previously attached pinch-to-zoom monitor. */
+    public static void detachPinchZoom(JComponent target) {
+        PinchActive pa;
+        synchronized (PINCH_ACTIVE) {
+            pa = PINCH_ACTIVE.remove(target);
+        }
+        if (pa == null) return;
+        if (pa.hierarchyListener != null) target.removeHierarchyListener(pa.hierarchyListener);
+        if (pa.window != null && pa.windowListener != null) pa.window.removeWindowListener(pa.windowListener);
+        if (pa.handle != null && DYLIB != null) {
+            try { DYLIB.dv_magnify_detach(pa.handle); } catch (Throwable ignored) { }
+            pa.handle = null;
+        }
+    }
+
+    private static final Map<JComponent, PinchActive> PINCH_ACTIVE = new WeakHashMap<>();
+
+    private static final class PinchActive {
+        Pointer handle;
+        DVMagnifyCallback callback;
+        PinchListener listener;
+        HierarchyListener hierarchyListener;
+        Window window;
+        java.awt.event.WindowListener windowListener;
     }
 
     // ---------------------------------------------------------------------

@@ -543,6 +543,18 @@ public final class ModernUI {
         brand.setBorder(new EmptyBorder(0, 8, 0, 22));
         bar.add(brand, 1);
         bar.add(Box.createHorizontalGlue());
+        JToggleButton touchBtn = new JToggleButton(icon("hand"), isTouchMode());
+        String touchTip = words("触控模式（大热区 · 长按右键 · 悬浮按钮）", "Touch Mode (Larger targets · Long-press menu · Floating bar)");
+        touchBtn.setToolTipText(touchTip);
+        touchBtn.getAccessibleContext().setAccessibleName(words("触控模式", "Touch Mode"));
+        touchBtn.addActionListener(e -> setTouchMode(touchBtn.isSelected()));
+        addTouchModeListener(() -> {
+            if (touchBtn.isSelected() != isTouchMode()) touchBtn.setSelected(isTouchMode());
+            for (Component c : bar.getComponents()) styleToolbarChild(c);
+            bar.revalidate();
+            bar.repaint();
+        });
+        bar.add(touchBtn);
         if (inspectorToggle != null) {
             bar.add(inspectorToggle);
         }
@@ -569,7 +581,34 @@ public final class ModernUI {
      * as a small, non-blocking overlay at the bottom-left and optional overlay
      * widgets (such as the inline find bar) at the top-right.
      */
+    private static volatile boolean touchMode = java.util.prefs.Preferences.userNodeForPackage(ModernUI.class)
+            .getBoolean("touchMode", false);
+    private static final java.util.List<Runnable> TOUCH_MODE_LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static boolean isTouchMode() {
+        return touchMode;
+    }
+
+    public static void setTouchMode(boolean enabled) {
+        if (touchMode == enabled) return;
+        touchMode = enabled;
+        try {
+            java.util.prefs.Preferences.userNodeForPackage(ModernUI.class).putBoolean("touchMode", enabled);
+        } catch (Throwable ignored) { }
+        for (Runnable r : TOUCH_MODE_LISTENERS) {
+            try { r.run(); } catch (Throwable ignored) { }
+        }
+    }
+
+    public static void addTouchModeListener(Runnable listener) {
+        if (listener != null) TOUCH_MODE_LISTENERS.add(listener);
+    }
+
     public static JComponent createCanvasWorkspace(JComponent canvas, JLabel status, JComponent topOverlay) {
+        return createCanvasWorkspace(canvas, status, topOverlay, null);
+    }
+
+    public static JComponent createCanvasWorkspace(JComponent canvas, JLabel status, JComponent topOverlay, JComponent bottomRightOverlay) {
         JPanel workspace = new JPanel(null) {
             @Override
             public void doLayout() {
@@ -584,6 +623,12 @@ public final class ModernUI {
                     int oh = ov.height;
                     topOverlay.setBounds(Math.max(12, getWidth() - ow - 14), 12, ow, oh);
                 }
+                if (bottomRightOverlay != null && bottomRightOverlay.isVisible()) {
+                    Dimension bv = bottomRightOverlay.getPreferredSize();
+                    int bw = Math.min(getWidth() - 24, bv.width);
+                    int bh = bv.height;
+                    bottomRightOverlay.setBounds(Math.max(12, getWidth() - bw - 14), Math.max(12, getHeight() - bh - 14), bw, bh);
+                }
             }
         };
         workspace.setOpaque(false);
@@ -591,35 +636,42 @@ public final class ModernUI {
         if (topOverlay != null) {
             workspace.add(topOverlay);
         }
+        if (bottomRightOverlay != null) {
+            workspace.add(bottomRightOverlay);
+        }
         workspace.add(status);
         workspace.add(canvas);
         return workspace;
     }
 
     public static JComponent createCanvasWorkspace(JComponent canvas, JLabel status) {
-        return createCanvasWorkspace(canvas, status, null);
+        return createCanvasWorkspace(canvas, status, null, null);
     }
 
     public static void styleToolbarChild(Component c) {
         if (c instanceof AbstractButton) {
             AbstractButton b = (AbstractButton) c;
             b.setUI(new MotionButtonUI());
-            b.setMargin(new Insets(8, 9, 8, 9));
-            b.setBorder(new EmptyBorder(8, 9, 8, 9));
+            boolean touch = isTouchMode();
+            int vPad = touch ? 10 : 8;
+            int hPad = touch ? 11 : 9;
+            b.setMargin(new Insets(vPad, hPad, vPad, hPad));
+            b.setBorder(new EmptyBorder(vPad, hPad, vPad, hPad));
             boolean primary = Boolean.TRUE.equals(b.getClientProperty("modern.primary"));
             b.setForeground(primary ? primaryText() : ink);
             b.setOpaque(false);
             b.setContentAreaFilled(false);
             b.setRolloverEnabled(true);
             b.setFocusPainted(false);
-            int width = primary ? 108 : 38;
-            b.setPreferredSize(new Dimension(width, 36));
-            b.setMinimumSize(new Dimension(width, 36));
-            b.setMaximumSize(new Dimension(width, 36));
+            int width = primary ? (touch ? 116 : 108) : (touch ? 44 : 38);
+            int height = touch ? 42 : 36;
+            b.setPreferredSize(new Dimension(width, height));
+            b.setMinimumSize(new Dimension(width, height));
+            b.setMaximumSize(new Dimension(width, height));
             if (b.getAccessibleContext().getAccessibleName() == null)
                 b.getAccessibleContext().setAccessibleName(b.getToolTipText());
         } else if (c instanceof JToolBar.Separator) {
-            ((JToolBar.Separator) c).setSeparatorSize(new Dimension(14, 24));
+            ((JToolBar.Separator) c).setSeparatorSize(new Dimension(isTouchMode() ? 16 : 14, 24));
         }
     }
 
@@ -659,7 +711,12 @@ public final class ModernUI {
         panel.add(heading, BorderLayout.NORTH);
         tree.setRootVisible(false);
         tree.setShowsRootHandles(false);
-        tree.setRowHeight(34);
+        tree.setRowHeight(isTouchMode() ? 40 : 34);
+        addTouchModeListener(() -> {
+            tree.setRowHeight(isTouchMode() ? 40 : 34);
+            tree.revalidate();
+            tree.repaint();
+        });
         tree.setBorder(new EmptyBorder(0, 0, 12, 0));
         tree.putClientProperty("JTree.wideSelection", true);
         tree.setOpaque(false);
