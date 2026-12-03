@@ -147,20 +147,20 @@ jobs:
             --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
             --output build_win\Digital\runtime
 
-          @'
-Set WshShell = CreateObject("WScript.Shell")
-Set fso = CreateObject("Scripting.FileSystemObject")
-dir = fso.GetParentFolderName(WScript.ScriptFullName)
-cmd = """" & dir & "\runtime\bin\javaw.exe"" -Dfile.encoding=UTF-8 -jar """ & dir & "\Digital.jar"""
-WshShell.Run cmd, 0, False
-'@ | Set-Content -Encoding ASCII build_win\Digital\Digital.vbs
+          @(
+            'Set WshShell = CreateObject("WScript.Shell")'
+            'Set fso = CreateObject("Scripting.FileSystemObject")'
+            'dir = fso.GetParentFolderName(WScript.ScriptFullName)'
+            'cmd = """" & dir & "\runtime\bin\javaw.exe"" -Dfile.encoding=UTF-8 -jar """ & dir & "\Digital.jar"""'
+            'WshShell.Run cmd, 0, False'
+          ) -join "`r`n" | Set-Content -Encoding ASCII build_win\Digital\Digital.vbs
 
-          @'
-@echo off
-setlocal
-set "DIR=%~dp0"
-start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.jar" %*
-'@ | Set-Content -Encoding ASCII build_win\Digital\Digital.bat
+          @(
+            '@echo off'
+            'setlocal'
+            'set "DIR=%~dp0"'
+            'start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.jar" %*'
+          ) -join "`r`n" | Set-Content -Encoding ASCII build_win\Digital\Digital.bat
 
           Compress-Archive -Path build_win\Digital -DestinationPath Digital-modern-windows-x64.zip
           Get-Item Digital-modern-windows-x64.zip | Select-Object Name, Length
@@ -232,11 +232,11 @@ start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.j
             --strip-debug --no-man-pages --no-header-files --compress=zip-6 \
             --output build_linux/Digital/runtime
 
-          cat > build_linux/Digital/Digital.sh <<'EOF'
-#!/usr/bin/env bash
-DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$DIR/runtime/bin/java" -Dfile.encoding=UTF-8 -jar "$DIR/Digital.jar" "$@"
-EOF
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'DIR="$(cd "$(dirname "$0")" && pwd)"' \
+            'exec "$DIR/runtime/bin/java" -Dfile.encoding=UTF-8 -jar "$DIR/Digital.jar" "$@"' \
+            > build_linux/Digital/Digital.sh
           chmod +x build_linux/Digital/Digital.sh
 
           (cd build_linux && zip -rq ../Digital-modern-linux-x64.zip Digital)
