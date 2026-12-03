@@ -136,42 +136,37 @@ jobs:
             -Dgit.commit.id.describe="${{ steps.ver.outputs.tag }}" \
             package
 
-      - name: Package Windows self-contained zip with JDK 21 runtime
+      - name: Package Windows portable Digital.exe with embedded JDK 21 runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build_win, Digital-modern-windows-x64.zip
-          New-Item -ItemType Directory -Force -Path build_win\Digital | Out-Null
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build_stage, build_win, Digital-modern-windows-x64.zip
+          New-Item -ItemType Directory -Force -Path build_stage, build_win | Out-Null
 
-          Copy-Item target\Digital.jar build_win\Digital\Digital.jar
-          if (Test-Path src\main\dig\lib) { Copy-Item -Recurse src\main\dig\lib build_win\Digital\lib }
+          Copy-Item target\Digital.jar build_stage\Digital.jar
+          if (Test-Path src\main\dig\lib) { Copy-Item -Recurse src\main\dig\lib build_stage\lib }
           if (Test-Path src\main\dig) {
-            New-Item -ItemType Directory -Force -Path build_win\Digital\examples | Out-Null
+            New-Item -ItemType Directory -Force -Path build_stage\examples | Out-Null
             Get-ChildItem src\main\dig | Where-Object { $_.Name -ne 'lib' } | ForEach-Object {
-              Copy-Item -Recurse $_.FullName build_win\Digital\examples\
+              Copy-Item -Recurse $_.FullName build_stage\examples\
             }
           }
 
-          & jlink `
+          & jpackage `
+            --type app-image `
+            --name "Digital" `
+            --input build_stage `
+            --main-jar Digital.jar `
+            --main-class de.neemann.digital.gui.Main `
+            --icon modern\assets\Digital.ico `
+            --app-version "1.31.0" `
+            --vendor "Digital" `
+            --description "Digital — a digital logic designer and circuit simulator" `
             --add-modules "$env:JLINK_MODULES" `
-            --strip-debug --no-man-pages --no-header-files --compress=zip-6 `
-            --output build_win\Digital\runtime
+            --java-options "-Dfile.encoding=UTF-8" `
+            --java-options "-Dawt.useSystemAAFontSettings=lcd" `
+            --dest build_win
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          @(
-            'Set WshShell = CreateObject("WScript.Shell")'
-            'Set fso = CreateObject("Scripting.FileSystemObject")'
-            'dir = fso.GetParentFolderName(WScript.ScriptFullName)'
-            'cmd = """" & dir & "\runtime\bin\javaw.exe"" -Dfile.encoding=UTF-8 -jar """ & dir & "\Digital.jar"""'
-            'WshShell.Run cmd, 0, False'
-          ) -join "`r`n" | Set-Content -Encoding ASCII build_win\Digital\Digital.vbs
-
-          @(
-            '@echo off'
-            'setlocal'
-            'set "DIR=%~dp0"'
-            'start "" "%DIR%runtime\bin\javaw.exe" -Dfile.encoding=UTF-8 -jar "%DIR%Digital.jar" %*'
-          ) -join "`r`n" | Set-Content -Encoding ASCII build_win\Digital\Digital.bat
 
           Compress-Archive -Path build_win\Digital -DestinationPath Digital-modern-windows-x64.zip
           Get-Item Digital-modern-windows-x64.zip | Select-Object Name, Length
@@ -293,7 +288,7 @@ jobs:
           body: |
             ## 下载说明 / Downloads
             - **macOS (Apple Silicon, 内置 JDK 21)**: 下载 `Digital-modern-macos-arm64.zip`，解压后双击 `Digital.app`（首次打开若提示未签名，右键 → 打开即可）。
-            - **Windows (x64, 内置 JDK 21)**: 下载 `Digital-modern-windows-x64.zip`，解压后双击 `Digital.vbs`（无黑框）或 `Digital.bat`。
+            - **Windows (x64, 内置 JDK 21)**: 下载 `Digital-modern-windows-x64.zip`，解压后直接双击 `Digital\Digital.exe`（带原生图标、无黑框）。
             - **Linux (x64, 内置 JDK 21)**: 下载 `Digital-modern-linux-x64.zip`，解压后运行 `./Digital.sh`。
             - **通用便携 JAR（需本机 Java 21）**: 下载 `Digital-modern-portable-jar.zip`，解压后双击 `Digital.jar` 或运行 `java -jar Digital.jar`。
           files: |
