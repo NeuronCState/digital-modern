@@ -268,13 +268,22 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         setFocusable(true);
 
+        final java.util.concurrent.atomic.AtomicLong lastTrackpadScrollMs = new java.util.concurrent.atomic.AtomicLong();
         addMouseWheelListener(e -> {
-            // Two-finger smooth trackpad/touchscreen scrolling without Cmd/Ctrl
-            // reports wheelRotation == 0 and fractional preciseWheelRotation on
-            // both macOS and Windows Precision Touchpads: pan smoothly instead
-            // of zooming unexpectedly.
-            if (!e.isMetaDown() && !e.isControlDown() && e.getWheelRotation() == 0) {
-                double scroll = e.getPreciseWheelRotation();
+            // Distinguish continuous two-finger trackpad/touchscreen panning from
+            // discrete physical mouse wheel clicks (even during fast two-finger
+            // swipes where wheelRotation briefly becomes non-zero).
+            double precise = e.getPreciseWheelRotation();
+            long now = System.currentTimeMillis();
+            boolean isFractional = e.getWheelRotation() == 0
+                    || (precise != 0.0 && Math.abs(precise - Math.rint(precise)) > 1e-4);
+            if (isFractional && !e.isMetaDown() && !e.isControlDown()) {
+                lastTrackpadScrollMs.set(now);
+            }
+            boolean isTrackpadPan = !e.isMetaDown() && !e.isControlDown()
+                    && (isFractional || (now - lastTrackpadScrollMs.get()) < 180L);
+            if (isTrackpadPan) {
+                double scroll = precise != 0.0 ? precise : e.getWheelRotation();
                 if (scroll != 0) {
                     double s = transform.getScaleX();
                     double step = -scroll * 24.0 / s;
@@ -289,12 +298,11 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 }
                 return;
             }
-            // Windows Precision Touchpad & Touchscreen pinch-to-zoom arrives as
-            // Ctrl+MouseWheel with fractional preciseWheelRotation.
+            // Two-finger pinch-to-zoom on Windows (Ctrl+MouseWheel) and physical
+            // mouse scroll wheel both zoom smoothly around the cursor.
             final double f;
             if (e.isMetaDown() || e.isControlDown()) {
-                double notches = e.getPreciseWheelRotation();
-                if (notches == 0) notches = e.getWheelRotation();
+                double notches = precise != 0.0 ? precise : e.getWheelRotation();
                 f = Math.pow(0.93, notches);
             } else {
                 f = Math.pow(0.95, e.getWheelRotation());
