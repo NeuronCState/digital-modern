@@ -12,41 +12,55 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Lightweight crash-recovery auto-save manager.
- * Periodically snapshots unsaved circuits to ~/.digital_autosave/ and clears
- * them on clean save or normal window close.
+ * Session & crash-recovery auto-save manager.
+ *
+ * <p>Stores unsaved circuit snapshots under {@code ~/Documents/Digital/autosave/}
+ * (falling back to {@code java.io.tmpdir/digital_autosave} in headless/sandboxed
+ * environments). Snapshots are kept when closing without saving so reopening
+ * Digital automatically restores the previous unsaved session, and cleared once
+ * the user explicitly saves the circuit.</p>
  */
 public final class AutoSaveManager {
-    private static File resolveAutosaveDir() {
+    public static File resolveAutosaveDir() {
         String prop = System.getProperty("digital.autosaveDir");
         if (prop != null && !prop.isEmpty()) {
             File custom = new File(prop);
             if (custom.isDirectory() || custom.mkdirs()) return custom;
         }
-        File homeDir = new File(System.getProperty("user.home"), ".digital_autosave");
-        if (homeDir.isDirectory() || homeDir.mkdirs()) return homeDir;
+        String userHome = System.getProperty("user.home");
+        if (userHome != null && !userHome.isEmpty()) {
+            File docsDigital = new File(new File(new File(userHome, "Documents"), "Digital"), "autosave");
+            if (docsDigital.isDirectory() || docsDigital.mkdirs()) return docsDigital;
+        }
         File tmpDir = new File(System.getProperty("java.io.tmpdir"), "digital_autosave");
         tmpDir.mkdirs();
         return tmpDir;
     }
 
-    private final String sessionId;
     private final File draftFile;
     private final File metaFile;
 
     public AutoSaveManager() {
         File dir = resolveAutosaveDir();
-        this.sessionId = UUID.randomUUID().toString().substring(0, 8);
+        String sessionId = UUID.randomUUID().toString().substring(0, 8);
         this.draftFile = new File(dir, "draft_" + sessionId + ".dig");
         this.metaFile = new File(dir, "draft_" + sessionId + ".meta");
     }
 
+    /** Reuses an existing recovery entry so restored tabs update/clear the same draft files. */
+    public AutoSaveManager(RecoveryEntry entry) {
+        this.draftFile = entry.draftFile;
+        this.metaFile = entry.metaFile;
+    }
+
     /**
-     * Saves a recovery snapshot of the given circuit if modified.
+     * Saves a recovery snapshot of the given circuit.
      */
     public void saveDraft(Circuit circuit, File originalFile) {
         if (circuit == null) return;
@@ -62,7 +76,7 @@ public final class AutoSaveManager {
     }
 
     /**
-     * Removes the recovery snapshot for this session (called on explicit save or clean close).
+     * Removes the recovery snapshot for this tab (called on explicit save or clean close).
      */
     public void clearDraft() {
         if (draftFile.exists()) draftFile.delete();
@@ -70,7 +84,7 @@ public final class AutoSaveManager {
     }
 
     /**
-     * Represents a leftover crash-recovery draft discovered at startup.
+     * Represents an unsaved session draft discovered at startup.
      */
     public static final class RecoveryEntry {
         public final File draftFile;
@@ -95,7 +109,7 @@ public final class AutoSaveManager {
     }
 
     /**
-     * Scans ~/.digital_autosave/ for recovery drafts left behind by an abnormal exit.
+     * Scans the autosave directory for unsaved session drafts left from the previous session.
      */
     public static List<RecoveryEntry> findRecoveryDrafts() {
         List<RecoveryEntry> result = new ArrayList<>();
@@ -103,6 +117,7 @@ public final class AutoSaveManager {
         if (!dir.isDirectory()) return result;
         File[] files = dir.listFiles((d, name) -> name.startsWith("draft_") && name.endsWith(".dig"));
         if (files == null) return result;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
         for (File f : files) {
             if (f.length() == 0) {
                 f.delete();

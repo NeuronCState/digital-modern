@@ -165,7 +165,16 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     // --- Selection state (click-to-select + long-press-to-drag model) ---
     private final HashSet<VisualElement> selectedElements = new HashSet<>();
     private final HashSet<Wire> selectedWires = new HashSet<>();
-    private static final int LONG_PRESS_MS = 350;
+    /**
+     * Delay after which a long press picks up an unselected element so it can be
+     * dragged without keeping the pointer pressed. Mouse mode only: in touch mode
+     * the long press is reserved for the context menu, see {@link #LONG_PRESS_MENU_MS}.
+     */
+    private static final int LONG_PRESS_PICKUP_MS = 350;
+    /**
+     * Delay after which a long press opens the context menu.
+     */
+    private static final int LONG_PRESS_MENU_MS = 550;
     /**
      * Style used to render the selection outline (dashed highlight color).
      */
@@ -218,12 +227,13 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, ToolTipAction.getCTRLMask() | InputEvent.SHIFT_DOWN_MASK), "modernRedoShiftZ");
         getActionMap().put("modernRedoShiftZ", redoAction);
 
-        new ToolTipAction("Escape") {
+        ToolTipAction escapeAction = new ToolTipAction("Escape") {
             @Override
             public void actionPerformed(ActionEvent e) {
                 activeMouseController.escapePressed();
             }
         }.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)).enableAcceleratorIn(this);
+        getActionMap().put("escapeAction", escapeAction);
 
         new ToolTipAction("flipWire") {
             @Override
@@ -2466,7 +2476,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                     && activeMouseController == mouseNormal && !isLocked()) {
                 longPressEvent = e;
                 if (longPressTimer == null) {
-                    longPressTimer = new javax.swing.Timer(550, ev -> {
+                    longPressTimer = new javax.swing.Timer(LONG_PRESS_MENU_MS, ev -> {
                         if (longPressEvent != null && !isMoved && activeMouseController == mouseNormal && !isLocked()) {
                             longPressTriggered = true;
                             MouseEvent trigger = longPressEvent;
@@ -2793,12 +2803,18 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             }
 
             // Long press -> drag an unselected element.
+            // In touch mode this gesture is left to the context menu: a touch
+            // device has no right click, so the long press is the only way to
+            // reach the context menu. Picking the element up here would switch
+            // the active mouse controller and thereby cancel the menu timer
+            // before it fires.
             if (mouse.isPrimaryClick(e) && !isLocked() && pressedElement != null
-                    && !selectedElements.contains(pressedElement)) {
+                    && !selectedElements.contains(pressedElement)
+                    && !de.neemann.digital.gui.modern.ModernUI.isTouchMode()) {
                 Vector p0 = pos;
                 VisualElement ve = pressedElement;
                 if (!ve.isPinPos(raster(p0))) {
-                    longPressTimer = new javax.swing.Timer(LONG_PRESS_MS, evt -> {
+                    longPressTimer = new javax.swing.Timer(LONG_PRESS_PICKUP_MS, evt -> {
                         longPressTimer = null;
                         longPressFired = true;
                         if (activeMouseController == MouseControllerNormal.this
@@ -2941,6 +2957,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         @Override
         void moved(MouseEvent e) {
             updateMousePos(getPosVector(e));
+        }
+
+        @Override
+        boolean dragged(MouseEvent e) {
+            moved(e);
+            return true;
+        }
+
+        @Override
+        void released(MouseEvent e) {
+            if (de.neemann.digital.gui.modern.ModernUI.isTouchMode() && mouse.isPrimaryClick(e)) {
+                moved(e);
+                clicked(e);
+            }
         }
 
         void updateMousePos(Vector pos) {
@@ -3294,6 +3324,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         }
 
         @Override
+        boolean dragged(MouseEvent e) {
+            moved(e);
+            return true;
+        }
+
+        @Override
+        void released(MouseEvent e) {
+            if (de.neemann.digital.gui.modern.ModernUI.isTouchMode() && mouse.isPrimaryClick(e)
+                    && wire != null && !wire.p1.equals(wire.p2)) {
+                clicked(e);
+            }
+        }
+
+        @Override
         void clicked(MouseEvent e) {
             if (mouse.isClickModifier(e)) {
                 Vector pos = raster(getPosVector(e));
@@ -3370,6 +3414,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 }
             }
             setWires();
+        }
+
+        @Override
+        boolean dragged(MouseEvent e) {
+            moved(e);
+            return true;
+        }
+
+        @Override
+        void released(MouseEvent e) {
+            if (de.neemann.digital.gui.modern.ModernUI.isTouchMode() && mouse.isPrimaryClick(e)
+                    && initialPos != null && lastPosition != null && !initialPos.equals(lastPosition)) {
+                clicked(e);
+            }
         }
 
         private void setWires() {

@@ -19,6 +19,7 @@ import java.awt.event.KeyEvent;
  */
 public final class TouchOverlayBar extends JPanel {
     private final CircuitComponent circuitComponent;
+    private final JButton deleteButton;
 
     public TouchOverlayBar(CircuitComponent circuitComponent) {
         this.circuitComponent = circuitComponent;
@@ -46,12 +47,13 @@ public final class TouchOverlayBar extends JPanel {
                         0, KeyEvent.VK_UNDEFINED, 'r'));
             }
         }));
-        add(makeButton("trash-2", ModernUI.words("删除", "Delete"), e -> {
+        deleteButton = makeButton("trash-2", ModernUI.words("删除", "Delete"), e -> {
             Action a = circuitComponent.getDeleteAction();
             if (a != null && a.isEnabled()) {
                 a.actionPerformed(new ActionEvent(circuitComponent, ActionEvent.ACTION_PERFORMED, "touchDelete"));
             }
-        }));
+        });
+        add(deleteButton);
         add(makeButton("x", ModernUI.words("取消连线/放置 (Esc)", "Cancel Wire / Place (Esc)"), e -> {
             Action esc = circuitComponent.getActionMap().get("escapeAction");
             if (esc != null) {
@@ -63,6 +65,9 @@ public final class TouchOverlayBar extends JPanel {
             }
         }));
 
+        updateDeleteState();
+        circuitComponent.addSelectionListener(this::updateDeleteState);
+
         setVisible(ModernUI.isTouchMode());
         ModernUI.addTouchModeListener(() -> {
             setVisible(ModernUI.isTouchMode());
@@ -72,6 +77,20 @@ public final class TouchOverlayBar extends JPanel {
                 p.repaint();
             }
         });
+    }
+
+    /**
+     * The delete button only works with a selection. Without this the button
+     * stays enabled and silently does nothing when nothing is selected, which
+     * is confusing on a touch screen where there is no keyboard to press.
+     */
+    private void updateDeleteState() {
+        Action a = circuitComponent.getDeleteAction();
+        boolean enabled = a != null && a.isEnabled() && circuitComponent.hasSelection();
+        deleteButton.setEnabled(enabled);
+        deleteButton.setToolTipText(enabled
+                ? ModernUI.words("删除", "Delete")
+                : ModernUI.words("删除（请先选中元素）", "Delete (select an element first)"));
     }
 
     private static JButton makeButton(String iconName, String tooltip, java.awt.event.ActionListener listener) {
@@ -95,10 +114,30 @@ public final class TouchOverlayBar extends JPanel {
                 g.setColor(ModernUI.borderColor());
                 g.fillRect(getWidth() / 2, 6, 1, Math.max(0, getHeight() - 12));
             }
+
+            @Override
+            public boolean contains(int x, int y) {
+                return false; // purely decorative, must not swallow clicks
+            }
         };
         sep.setPreferredSize(new Dimension(7, 36));
         sep.setOpaque(false);
         return sep;
+    }
+
+    /**
+     * The pill is drawn as a rounded rectangle, but its bounding box is a plain
+     * rectangle. Without this override the transparent gaps between the buttons
+     * would swallow the clicks meant for the circuit underneath, which matters
+     * on a touch screen where there is no pointer to aim with.
+     */
+    @Override
+    public boolean contains(int x, int y) {
+        for (Component c : getComponents()) {
+            if (c instanceof AbstractButton && c.contains(x - c.getX(), y - c.getY()))
+                return true;
+        }
+        return false;
     }
 
     @Override

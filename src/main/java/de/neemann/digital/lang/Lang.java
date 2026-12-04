@@ -42,8 +42,29 @@ public final class Lang {
      *
      * @param language the language
      */
+    private static java.io.File resolveLangFile() {
+        String home = System.getProperty("user.home");
+        if (home == null || home.isEmpty()) return null;
+        return new java.io.File(new java.io.File(new java.io.File(home, "Documents"), "Digital"), "lang.txt");
+    }
+
     public static void setLanguage(Language language) {
-        PREFS.put(LANGUAGE, language.getName());
+        if (language == null) return;
+        String name = language.getName();
+        try {
+            PREFS.put(LANGUAGE, name);
+            PREFS.flush();
+        } catch (Exception ignored) { }
+        try {
+            java.io.File f = resolveLangFile();
+            if (f != null) {
+                java.io.File dir = f.getParentFile();
+                if (dir != null && (dir.isDirectory() || dir.mkdirs())) {
+                    java.nio.file.Files.writeString(f.toPath(), name, java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+        } catch (Exception ignored) { }
+        setActualRuntimeLanguage(language);
     }
 
     /**
@@ -88,7 +109,15 @@ public final class Lang {
     private Lang() {
         bundle = new Bundle("lang/lang");
         defaultBundle = bundle.getResources("en");
-        String lang = PREFS.get(LANGUAGE, Locale.getDefault().getLanguage());
+        String fileLang = null;
+        try {
+            java.io.File f = resolveLangFile();
+            if (f != null && f.isFile()) {
+                String s = java.nio.file.Files.readString(f.toPath(), java.nio.charset.StandardCharsets.UTF_8).trim();
+                if (!s.isEmpty()) fileLang = s;
+            }
+        } catch (Exception ignored) { }
+        String lang = fileLang != null ? fileLang : PREFS.get(LANGUAGE, Locale.getDefault().getLanguage());
         try {
             localeBundle = bundle.getResources(lang);
         } catch (Exception e) {

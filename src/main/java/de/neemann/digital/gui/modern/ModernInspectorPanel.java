@@ -220,6 +220,16 @@ public final class ModernInspectorPanel extends JPanel {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
+    private void applyModify(ModifyAttribute mod) {
+        updating = true;
+        try {
+            circuitComponent.modify(mod);
+        } finally {
+            updating = false;
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private JComponent createInlineEditor(VisualElement element, ElementAttributes attrs, Key key) {
         Class<?> valClass = key.getValueClass();
         Object curVal = attrs.get(key);
@@ -232,7 +242,7 @@ public final class ModernInspectorPanel extends JPanel {
                 String next = tf.getText();
                 Object now = element.getElementAttributes().get(key);
                 if (!next.equals(now)) {
-                    circuitComponent.modify(new ModifyAttribute<>(element, key, next));
+                    applyModify(new ModifyAttribute<>(element, key, next));
                 }
             };
             tf.addActionListener(e -> {
@@ -252,7 +262,7 @@ public final class ModernInspectorPanel extends JPanel {
                 if (updating || circuitComponent.isLocked()) return;
                 boolean next = cb.isSelected();
                 if (!Boolean.valueOf(next).equals(element.getElementAttributes().get(key))) {
-                    circuitComponent.modify(new ModifyAttribute<>(element, key, next));
+                    applyModify(new ModifyAttribute<>(element, key, next));
                 }
             });
             return cb;
@@ -269,7 +279,7 @@ public final class ModernInspectorPanel extends JPanel {
                 if (updating || circuitComponent.isLocked()) return;
                 int next = ((Number) spinner.getValue()).intValue();
                 if (!Integer.valueOf(next).equals(element.getElementAttributes().get(key))) {
-                    circuitComponent.modify(new ModifyAttribute<>(element, key, next));
+                    applyModify(new ModifyAttribute<>(element, key, next));
                 }
             });
             return spinner;
@@ -285,7 +295,7 @@ public final class ModernInspectorPanel extends JPanel {
                 int nextRot = combo.getSelectedIndex();
                 Rotation r = new Rotation(nextRot);
                 if (!r.equals(element.getElementAttributes().get(key))) {
-                    circuitComponent.modify(new ModifyAttribute<>(element, key, r));
+                    applyModify(new ModifyAttribute<>(element, key, r));
                 }
             });
             return combo;
@@ -300,7 +310,7 @@ public final class ModernInspectorPanel extends JPanel {
                     if (updating || circuitComponent.isLocked()) return;
                     Object next = combo.getSelectedItem();
                     if (next != null && !next.equals(element.getElementAttributes().get(key))) {
-                        circuitComponent.modify(new ModifyAttribute<>(element, key, next));
+                        applyModify(new ModifyAttribute<>(element, key, next));
                     }
                 });
                 return combo;

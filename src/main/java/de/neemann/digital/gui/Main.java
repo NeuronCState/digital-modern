@@ -287,7 +287,16 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             @Override
             public void windowClosed(WindowEvent e) {
                 if (autoSaveTimer != null) autoSaveTimer.stop();
-                for (CircuitTab t : tabs) t.autoSave.clearDraft();
+                // Hot-exit session persistence: keep unsaved tab snapshots in
+                // ~/Documents/Digital/autosave/ so reopening restores them,
+                // and clean up drafts for tabs that have no unsaved changes.
+                for (CircuitTab t : tabs) {
+                    if (t.isModified()) {
+                        t.autoSave.saveDraft(t.undoManager.getActual(), t.filename);
+                    } else {
+                        t.autoSave.clearDraft();
+                    }
+                }
                 clearModelDescription(); // stop model timer if running
                 timerExecutor.shutdown();
                 library.removeListener(librarySelector);
@@ -337,6 +346,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         enableClockShortcut();
 
         new WindowSizeStorage(builder.mainFrame ? "main" : "sub").restore(this);
+        setMinimumSize(new Dimension(960, 620));
+        if (getWidth() < 1100) setSize(1240, 800);
 
         if (builder.parent != null) {
             Point p = builder.parent.getLocation();
@@ -346,9 +357,6 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             Screen.setLocation(this, p, false);
         } else
             setLocationRelativeTo(null);
-
-        setMinimumSize(new Dimension(960, 620));
-        if (getWidth() < 1100) setSize(1240, 800);
         checkIDEIntegration(builder, menuBar);
     }
 
@@ -683,7 +691,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             }
         }.setToolTip(Lang.get("menu_openWin_tt")).setEnabledChain(allowAll);
 
-        ToolTipAction openExample = new ToolTipAction(java.util.Locale.getDefault().getLanguage().equals("zh") ? "打开示例…" : "Open Example…", ICON_OPEN) {
+        ToolTipAction openExample = new ToolTipAction(de.neemann.digital.gui.modern.ModernUI.words("打开示例…", "Open Example…"), ICON_OPEN) {
             @Override
             public void actionPerformed(ActionEvent e) {
                 if (ClosingWindowListener.checkForSave(Main.this, Main.this)) {
@@ -959,16 +967,22 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                                 .setDialogTitle(Lang.get("menu_editSettings"))
                                 .showDialog();
                 if (modified != null) {
+                    int oldScale = Settings.getInstance().get(Keys.SETTINGS_FONT_SCALING);
+                    int newScale = modified.get(Keys.SETTINGS_FONT_SCALING);
                     ColorScheme.updateCustomColorScheme(modified);
+                    boolean restartNeeded = Settings.getInstance().requiresRestart(modified);
+                    boolean repaintNeeded = Settings.getInstance().requiresRepaint(modified);
+                    Settings.getInstance().getAttributes().getValuesFrom(modified);
 
-                    if (Settings.getInstance().requiresRestart(modified)) {
+                    if (oldScale != newScale) {
+                        de.neemann.digital.gui.modern.ModernUI.applyUiScale();
+                    }
+                    if (restartNeeded) {
                         Lang.setLanguage(modified.get(Keys.SETTINGS_LANGUAGE));
                         JOptionPane.showMessageDialog(Main.this, Lang.get("msg_restartNeeded"));
                     }
-                    if (Settings.getInstance().requiresRepaint(modified))
+                    if (repaintNeeded)
                         circuitComponent.graphicHasChanged();
-
-                    Settings.getInstance().getAttributes().getValuesFrom(modified);
                 }
             }
         }.setToolTip(Lang.get("menu_editSettings_tt"));
@@ -1816,9 +1830,10 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
 
     @Override
     public boolean isStateChanged() {
-        if (circuitComponent.isModified()) return true;
+        CircuitTab active = getActiveTab();
+        if (circuitComponent.isModified() || (active != null && active.isModified())) return true;
         for (int i = 0; i < tabs.size(); i++) {
-            if (tabs.get(i).undoManager.isModified()) {
+            if (tabs.get(i).isModified()) {
                 switchToTab(i);
                 return true;
             }
@@ -1828,7 +1843,16 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
 
     @Override
     public void saveChanges() {
-        save.actionPerformed(null);
+        for (int i = 0; i < tabs.size(); i++) {
+            if (tabs.get(i).isModified()) {
+                switchToTab(i);
+                save.actionPerformed(null);
+                if (tabs.get(i).isModified()) {
+                    // User canceled Save As; abort remaining saves so window stays open.
+                    return;
+                }
+            }
+        }
     }
 
     @Override
@@ -1874,9 +1898,12 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         try {
             circuitComponent.save(filename);
             ensureModelIsStopped();
-            setFilename(filename, toPrefs);
             CircuitTab cur = getActiveTab();
-            if (cur != null) cur.autoSave.clearDraft();
+            if (cur != null) {
+                cur.restoredUnsaved = false;
+                cur.autoSave.clearDraft();
+            }
+            setFilename(filename, toPrefs);
 
             library.invalidateElement(filename);
 
@@ -1891,7 +1918,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
     }
 
     private void setFilename(File filename, boolean toPrefs) {
-        modifiedPrefixVisible = circuitComponent.isModified();
+        CircuitTab activeForMod = getActiveTab();
+        modifiedPrefixVisible = circuitComponent.isModified() || (activeForMod != null && activeForMod.restoredUnsaved);
         if (save != null)
             save.setEnabled(modifiedPrefixVisible);
         String prefix = "";
@@ -1902,7 +1930,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             this.baseFilename = filename;
             if (toPrefs)
                 fileHistory.add(filename);
-            setTitle(prefix + filename.getName() + " — Digital");
+            setTitle(prefix + filename.getName() + " — " + Lang.get("digital"));
         } else {
             setTitle(prefix + Lang.get("digital"));
         }
@@ -1989,7 +2017,12 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             return;
         }
         if (index != activeTabIndex) switchToTab(index);
-        if (!ClosingWindowListener.checkForSave(this, this)) return;
+        final CircuitTab target = tabs.get(index);
+        ClosingWindowListener.ConfirmSave singleTabCheck = new ClosingWindowListener.ConfirmSave() {
+            @Override public boolean isStateChanged() { return target.isModified(); }
+            @Override public void saveChanges() { save.actionPerformed(null); }
+        };
+        if (!ClosingWindowListener.checkForSave(this, singleTabCheck)) return;
         CircuitTab removed = tabs.remove(index);
         removed.autoSave.clearDraft();
         int nextIdx = Math.min(index, tabs.size() - 1);
@@ -2134,33 +2167,44 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         List<de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry> drafts =
                 de.neemann.digital.gui.modern.AutoSaveManager.findRecoveryDrafts();
         if (drafts.isEmpty()) return;
-        String msg = de.neemann.digital.gui.modern.ModernUI.words(
-                "检测到 " + drafts.size() + " 份上次异常退出时未保存的电路草稿，是否恢复？",
-                "Found " + drafts.size() + " unsaved circuit draft(s) from a previous session. Restore?");
-        String title = de.neemann.digital.gui.modern.ModernUI.words("恢复未保存草稿", "Restore Unsaved Drafts");
-        int res = JOptionPane.showConfirmDialog(this, msg, title, JOptionPane.YES_NO_OPTION);
-        if (res == JOptionPane.YES_OPTION) {
-            for (de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry entry : drafts) {
-                try {
-                    Circuit c = Circuit.loadCircuit(entry.draftFile, shapeFactory);
+        List<String> failedPaths = new ArrayList<>();
+        for (de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry entry : drafts) {
+            try {
+                Circuit c = Circuit.loadCircuit(entry.draftFile, shapeFactory);
+                boolean reuseInitial = tabs.size() == 1 && filename == null
+                        && !circuitComponent.isModified()
+                        && circuitComponent.getCircuit().getElements().isEmpty()
+                        && circuitComponent.getCircuit().getWires().isEmpty();
+                if (!reuseInitial) {
                     newEmptyTab();
-                    circuitComponent.setCircuit(c);
-                    if (entry.originalFile != null) setFilename(entry.originalFile, false);
-                } catch (Exception ignored) {
-                } finally {
-                    entry.delete();
                 }
+                CircuitTab cur = getActiveTab();
+                circuitComponent.setCircuit(c);
+                if (cur != null) {
+                    cur.autoSave = new de.neemann.digital.gui.modern.AutoSaveManager(entry);
+                    cur.restoredUnsaved = true;
+                }
+                setFilename(entry.originalFile, false);
+                hasChanged();
+            } catch (Exception ex) {
+                // Never delete a draft that failed to parse — keep it on disk so the user can recover it.
+                failedPaths.add(entry.draftFile.getAbsolutePath());
             }
-        } else {
-            for (de.neemann.digital.gui.modern.AutoSaveManager.RecoveryEntry entry : drafts) {
-                entry.delete();
-            }
+        }
+        if (!failedPaths.isEmpty()) {
+            String msg = de.neemann.digital.gui.modern.ModernUI.words(
+                    "部分自动保存草稿无法解析，原文件已保留在缓存目录中未删除：\n" + String.join("\n", failedPaths),
+                    "Some auto-saved drafts could not be parsed and were kept on disk:\n" + String.join("\n", failedPaths));
+            JOptionPane.showMessageDialog(this, msg,
+                    de.neemann.digital.gui.modern.ModernUI.words("草稿恢复提示", "Draft Recovery Notice"),
+                    JOptionPane.WARNING_MESSAGE);
         }
     }
 
     private static final class CircuitTab implements de.neemann.digital.gui.modern.CircuitTabBar.TabInfo {
         final de.neemann.digital.undo.UndoManager<Circuit> undoManager;
-        final de.neemann.digital.gui.modern.AutoSaveManager autoSave = new de.neemann.digital.gui.modern.AutoSaveManager();
+        de.neemann.digital.gui.modern.AutoSaveManager autoSave = new de.neemann.digital.gui.modern.AutoSaveManager();
+        boolean restoredUnsaved;
         File filename;
         File baseFilename;
         java.awt.geom.AffineTransform transform;
@@ -2180,7 +2224,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
 
         @Override
         public boolean isModified() {
-            return undoManager.isModified();
+            return restoredUnsaved || undoManager.isModified();
         }
 
         @Override

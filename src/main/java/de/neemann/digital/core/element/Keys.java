@@ -740,7 +740,7 @@ public final class Keys {
      */
     public static final Key<Integer> SETTINGS_FONT_SCALING =
             new Key.KeyInteger("fontSize", Screen.getDefaultFontScaling())
-                    .setComboBoxValues(100, 120, 150, 180, 200, 250, 300)
+                    .setComboBoxValues(100, 115, 125, 150, 175, 200, 250, 300)
                     .setMin(50)
                     .setMax(400)
                     .setRequiresRestart()

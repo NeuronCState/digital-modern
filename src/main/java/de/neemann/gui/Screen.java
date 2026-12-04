@@ -80,12 +80,10 @@ public final class Screen {
         float scaling = 1;
         int size;
         if (IS_MAC) {
-            // On macOS Java 8 returned a default label font of 11pt; Java 9+
-            // (especially Java 17/21 with HiDPI) returns 13pt because the
-            // default is now `.AppleSystemUIFont` 13.  Hard-pin to 11 so the
-            // chrome and toolbar look the same on Java 8 and Java 21.
-            font = new Font(".AppleSystemUIFont", Font.PLAIN, 11);
-            size = 11;
+            // Align Screen's base font size with ModernUI's 13pt .AppleSystemUIFont
+            // so upstream dialogs and editors don't render with undersized controls.
+            font = new Font(".AppleSystemUIFont", Font.PLAIN, 13);
+            size = 13;
         } else {
             font = new JLabel().getFont();
             size = font.getSize();

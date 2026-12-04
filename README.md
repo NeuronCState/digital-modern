@@ -1,162 +1,74 @@
-# Digital 中文现代化 Fork
+# Digital Modern
 
-这是 [hneemann/Digital](https://github.com/hneemann/Digital) 的个人 fork，
-用于持续维护 Digital 数字逻辑设计与电路仿真器，并在原项目基础上加入现代化
-macOS 用户界面、独立应用打包以及面向 AI 的 MCP 工具支持。
+这是 [hneemann/Digital](https://github.com/hneemann/Digital) 的现代化跨平台 Fork（基于上游最新 `master` 保持共同 Git 祖先），在保留 Digital 全部数字逻辑仿真、测试、FSM、HDL 导出与 74xx 器件库能力的基础上，加入了全平台现代 UI、触控板/触控屏适配、原生安装包自动化构建以及面向 AI 的 Digital MCP Server。
 
-> 本项目是非官方 fork。Digital 原作者和原项目的版权、许可证及技术成果归原项目所有。
+> 本项目是非官方 fork。Digital 原作者和原项目的版权、许可证（GPL v3）及技术成果归原项目所有。
 
-## 项目简介
+## 主要改进
 
-Digital 是一款面向教学和工程实践的数字逻辑设计与电路仿真软件，可以用来搭建、
-运行和测试组合逻辑电路、时序逻辑电路、有限状态机以及处理器示例。
+- **全平台现代 UI**：macOS、Windows、Linux 统一采用 FlatLaf 现代样式与系统深浅色自动跟随（Windows 自动匹配微软雅黑 + LCD ClearType 抗锯齿；macOS 支持原生 Vibrancy / Liquid Glass 侧边栏与原生文件对话框）。
+- **高频效率与交互升级**：多标签页工作区、非阻塞内联查找栏（`⌘F`/`Ctrl+F`）、右侧实时属性检查器（`⌘I`/`Ctrl+I`）、侧边栏搜索回车直选与拖拽放置、引脚吸附高亮、画布右键菜单。
+- **自动保存与热退出恢复**：未保存电路每 30 秒自动快照至系统 `~/Documents/Digital/autosave/`；未保存直接关闭后再次打开，会自动恢复上次未保存的标签页草稿。
+- **触控板与触控屏优化**：macOS 原生 AppKit 双指捏合缩放、跨平台高精度双指平移、工具栏「触控模式」大热区开关、画布长按右键菜单与右下角悬浮操作栏。
+- **全平台自带 JDK 21 的 Release 包**：GitHub Actions 自动构建并发布 macOS `.dmg`、Windows 原生 `Digital.exe` 便携包、Linux 便携包与通用 JAR。
+- **Digital MCP Server**：位于 `mcp/`，支持 AI 自动构建 `.dig` 电路、运行仿真测试并导出 SVG/PNG 预览。
 
-原项目主页：<https://github.com/hneemann/Digital>
+## 下载与运行（推荐）
 
-## 本 Fork 的主要改进
+直接前往本仓库的 **GitHub Releases** 下载对应平台的最新安装包（无需单独安装 Java）：
 
-- 面向现代 macOS 的界面风格和深色模式适配。
-- 更现代的工具栏、侧边栏、画布和交互反馈。
-- 侧边栏整行点击、展开和收起动画。
-- 电路画布缩放、拖拽、多选和更清晰的深色主题配色。
-- 原生 macOS 标题栏和 Vibrancy 效果支持。
-- 独立的 `Digital.app`、运行时和 DMG 打包流程。
-- 保留 Digital 原有的电路仿真、测试、SVG 导出、FSM、74xx 器件库和示例工程。
-- 独立的 Digital MCP Server，可让 AI 根据文字或图片理解结果自动生成电路、运行测试、
-  导出预览并打开 Digital。
+- **macOS (Apple Silicon)**：`Digital-modern-macos-arm64.dmg` — 打开后将 `Digital.app` 拖入 `Applications`（首次打开若提示未签名，右键 → 打开）。
+- **Windows (x64)**：`Digital-modern-windows-x64.zip` — 解压后直接双击 `Digital\Digital.exe`（带原生图标、无黑框）。
+- **Linux (x64)**：`Digital-modern-linux-x64.zip` — 解压后运行 `./Digital.sh`。
+- **通用便携 JAR（需本机 JDK 21）**：`Digital-modern-portable-jar.zip` — 解压后双击 `Digital.jar` 或运行 `java -jar Digital.jar`。
 
-## 下载和运行 macOS 版本
+## 从源码构建与测试
 
-当前构建产物位于：
-
-- [Digital.app](modern/dist/Digital.app)
-- [Digital-1.31.0.dmg](modern/dist/Digital-1.31.0.dmg)
-- [现代化构建脚本](modern/build.sh)
-
-在 macOS 上可以直接双击 `modern/dist/Digital.app`，或在终端执行：
+需要 **JDK 21** 与 **Maven 3.9+**：
 
 ```bash
-open modern/dist/Digital.app
-```
+# 使用 Maven 构建完整 fat-jar（产出 target/Digital.jar）
+mvn -B -DskipTests -Dcheckstyle.skip -Denforcer.skip -Djacoco.skip -Dmaven.javadoc.skip package
 
-如果只需要运行 JAR：
+# 运行完整 Java 单元测试
+mvn test
 
-```bash
-java -jar modern/dist/Digital.jar
-```
-
-## 从源码构建
-
-本 Fork 的现代化构建使用 JDK 21。构建脚本会负责检查 JDK、Maven、macOS 原生组件和
-打包资源：
-
-```bash
-./modern/build.sh info
-./modern/build.sh jar
-./modern/build.sh app
-./modern/build.sh dmg
-```
-
-完整构建可以使用：
-
-```bash
-./modern/build.sh all
-```
-
-构建结果默认位于 `modern/dist/`。在发布或验证时，应以该目录中的最新产物为准，
-而不是只检查源代码或中间构建目录。
-
-## 测试
-
-运行现代化界面和打包相关的快速检查：
-
-```bash
+# 运行现代 UI 无头冒烟测试
 ./modern/test.sh
 ```
 
-Digital 原有的 Java 测试位于 `src/test/`。如果已经准备好 Maven 和 JDK 21，
-可以运行：
+在 macOS 上也可以使用本地打包脚本。它**只依赖 JDK 21**，不需要 Maven：
+依赖 jar 会自动从本地 Maven 缓存（`~/.m2/repository`）或 `modern/lib/` 解析，
+`modern/dist/Digital.jar` 是自包含的（类 + 资源 + 全部运行时依赖）。
 
 ```bash
-cd source
-mvn test
+./modern/build.sh jar       # 编译全部源码，生成自包含的 modern/dist/Digital.jar
+./modern/build.sh app       # 打包 macOS Digital.app（含内置 JDK 21 运行时）
+./modern/build.sh portable  # 生成跨平台便携包 Digital-modern.zip
+./modern/build.sh vibrancy  # 编译原生 macOS vibrancy + 捏合缩放动态库
+./modern/test.sh            # 运行无头冒烟测试（明暗两套外观）
+java -jar modern/dist/Digital.jar
 ```
 
-## AI / MCP 支持
-
-独立 MCP Server 位于单独仓库：
-
-[NeuronCState/digital-mcp-server](https://github.com/NeuronCState/digital-mcp-server)
-
-它支持以下工作流：
-
-```text
-文字需求或电路图片
-        ↓
-AI 识别元件、标签和连线
-        ↓
-MCP 生成 .dig 电路文件
-        ↓
-Digital 无头 CLI 运行测试
-        ↓
-导出 SVG / 仿真图片 / 真值表
-        ↓
-在 Digital.app 中打开
-```
-
-MCP Server 提供的核心能力包括：
-
-- 根据结构化设计生成 `.dig` 文件。
-- 检查元件、属性、位置和连线。
-- 运行 Digital 内置测试用例。
-- 导出 SVG 和仿真预览。
-- 生成测试结果和真值表。
-- 在 macOS 上加载生成的电路。
-
-MCP Server 的配置示例：
-
-```json
-{
-  "mcpServers": {
-    "digital": {
-      "command": "python3",
-      "args": [
-        "/绝对路径/digital-mcp-server/digital_mcp_server.py"
-      ],
-      "env": {
-        "DIGITAL_JAR": "/绝对路径/Digital/target/Digital.jar",
-        "DIGITAL_JAVA": "/绝对路径/Digital/.runtime/desktop-runtime/bin/java",
-        "DIGITAL_APP": "/绝对路径/Digital/modern/dist/Digital.app"
-      }
-    }
-  }
-}
-```
-
-图片的视觉理解由支持视觉的 AI 客户端完成，MCP Server 负责确定性地生成、验证和运行
-Digital 电路。
+JDK 按 `JDK21` 环境变量 → `./modern/build.sh deps` 下载的 `.runtime/` →
+`/usr/libexec/java_home -v 21` → `PATH` 上的 javac 的顺序自动探测。
+`./modern/build.sh deps` 可下载缺失的 JDK 21、Maven 和 GraalVM。
 
 ## 目录结构
 
 ```text
-Digital/
-├── modern/                 # macOS 现代化界面、资源和打包脚本
-│   ├── build.sh
-│   ├── test.sh
-│   └── dist/               # Digital.app、JAR、DMG 和运行时
-├── mcp/                    # MCP 集成镜像和本地开发入口
-├── src/                    # Digital Java 源码
-├── examples/               # 电路、FSM、处理器和 HDL 示例
-├── lib/                    # 74xx、RAM 等器件库
-└── docu/                   # 文档和项目资料
+.
+├── pom.xml                  # Maven 构建配置（Java 21 + FlatLaf + JNA）
+├── src/
+│   ├── main/java/           # Digital 核心与现代 UI/UX 源码
+│   ├── main/resources/      # 多语言资源与 Lucide 图标字体
+│   ├── main/dig/            # 内置 74xx 器件库（lib/）与示例电路
+│   └── test/                # 上游 JUnit 单元测试
+├── modern/                  # 打包脚本、原生 macOS 动态库、图标资产与冒烟测试
+├── mcp/                     # Digital MCP Server 与测试
+└── .github/workflows/       # 全平台自动构建与 Release 工作流
 ```
 
-## 许可证
+## MCP 配置示例
 
-Digital 原项目使用 GPL-3.0 许可证。本 Fork 的代码和衍生修改继续遵循原项目适用的
-许可证要求。详细内容请查看仓库中的许可证文件和上游项目说明。
-
-## 致谢
-
-感谢 [hneemann/Digital](https://github.com/hneemann/Digital) 原作者及所有贡献者。
-本项目的现代化改造建立在 Digital 原有的电路模型、仿真器、测试框架和示例资源之上。
+详见 [mcp/README.md](mcp/README.md) 与 [mcp/mcp-config.example.json](mcp/mcp-config.example.json)。核心环境变量指向根目录构建产物 `target/Digital.jar` 或 `modern/dist/Digital.jar`。

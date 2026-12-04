@@ -154,10 +154,53 @@ public final class ModernUI {
         startAppearanceMonitor();
     }
 
+    /** Returns the user-configured UI scale factor from Settings (e.g. 1.0, 1.25, 1.5, 2.0). */
+    public static float uiScale() {
+        try {
+            int pct = de.neemann.digital.gui.Settings.getInstance()
+                    .get(de.neemann.digital.core.element.Keys.SETTINGS_FONT_SCALING);
+            return Math.max(0.75f, Math.min(3.0f, pct / 100.0f));
+        } catch (Throwable ignored) {
+            return 1.0f;
+        }
+    }
+
+    public static int scaled(int px) {
+        return Math.max(1, Math.round(px * uiScale()));
+    }
+
+    /** Re-applies UI font and control scaling live after changing scale in Settings. */
+    public static void applyUiScale() {
+        applyPaletteDefaults();
+        UIManager.put("Button.minimumHeight", scaled(34));
+        UIManager.put("ToggleButton.minimumHeight", scaled(34));
+        UIManager.put("TextField.minimumHeight", scaled(34));
+        UIManager.put("FormattedTextField.minimumHeight", scaled(34));
+        UIManager.put("PasswordField.minimumHeight", scaled(34));
+        UIManager.put("ComboBox.minimumHeight", scaled(34));
+        UIManager.put("Spinner.minimumHeight", scaled(34));
+        UIManager.put("TabbedPane.tabHeight", scaled(34));
+        UIManager.put("Table.rowHeight", scaled(30));
+        UIManager.put("TableHeader.height", scaled(32));
+        UIManager.put("Tree.rowHeight", scaled(32));
+        if (!GraphicsEnvironment.isHeadless()) {
+            FlatLaf.updateUI();
+            for (Window window : Window.getWindows()) {
+                refreshAppearance(window);
+                window.revalidate();
+                window.repaint();
+            }
+        }
+        for (Runnable r : TOUCH_MODE_LISTENERS) {
+            try { r.run(); } catch (Throwable ignored) { }
+        }
+    }
+
     private static Font pickPlatformUIFont() {
+        int fontSize = Math.max(10, Math.round(13f * uiScale()));
         if (SystemInfo.isMacOS)
-            return new Font(".AppleSystemUIFont", Font.PLAIN, 13);
-        boolean zh = Locale.getDefault().getLanguage().equals("zh");
+            return new Font(".AppleSystemUIFont", Font.PLAIN, fontSize);
+        boolean zh = isChinese();
         String[] candidates;
         if (SystemInfo.isWindows) {
             // Always prefer Microsoft YaHei UI / 微软雅黑 on Windows so CJK text
@@ -176,14 +219,14 @@ public final class ModernUI {
         for (String name : candidates) {
             for (String avail : localNames) {
                 if (avail.equalsIgnoreCase(name))
-                    return new Font(avail, Font.PLAIN, 13);
+                    return new Font(avail, Font.PLAIN, fontSize);
             }
             for (String avail : enNames) {
                 if (avail.equalsIgnoreCase(name))
-                    return new Font(avail, Font.PLAIN, 13);
+                    return new Font(avail, Font.PLAIN, fontSize);
             }
         }
-        return new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+        return new Font(Font.SANS_SERIF, Font.PLAIN, fontSize);
     }
 
     /** Platform-appropriate primary shortcut hint (e.g. ⌘K on macOS, Ctrl+K on Windows/Linux). */
@@ -512,7 +555,7 @@ public final class ModernUI {
     }
 
     public static Icon icon(String name) {
-        return icon(name, 20);
+        return icon(name, scaled(20));
     }
 
     public static Icon icon(String name, int size) {
@@ -698,7 +741,7 @@ public final class ModernUI {
             b.setContentAreaFilled(false);
             b.setRolloverEnabled(true);
             b.setFocusPainted(false);
-            int height = touch ? 42 : 36;
+            int height = scaled(touch ? 42 : 36);
             int width;
             if (primary) {
                 // Compute width dynamically from actual text + icon metrics so
@@ -707,9 +750,9 @@ public final class ModernUI {
                 b.setMinimumSize(null);
                 b.setMaximumSize(null);
                 Dimension natural = b.getPreferredSize();
-                width = Math.max(touch ? 132 : 122, natural.width + 8);
+                width = Math.max(scaled(touch ? 132 : 122), natural.width + 8);
             } else {
-                width = touch ? 44 : 38;
+                width = scaled(touch ? 44 : 38);
             }
             b.setPreferredSize(new Dimension(width, height));
             b.setMinimumSize(new Dimension(width, height));
@@ -758,9 +801,9 @@ public final class ModernUI {
         panel.add(heading, BorderLayout.NORTH);
         tree.setRootVisible(false);
         tree.setShowsRootHandles(false);
-        tree.setRowHeight(isTouchMode() ? 40 : 34);
+        tree.setRowHeight(scaled(isTouchMode() ? 40 : 34));
         addTouchModeListener(() -> {
-            tree.setRowHeight(isTouchMode() ? 40 : 34);
+            tree.setRowHeight(scaled(isTouchMode() ? 40 : 34));
             tree.revalidate();
             tree.repaint();
         });
@@ -825,8 +868,18 @@ public final class ModernUI {
         timer.start();
     }
 
+    public static boolean isChinese() {
+        try {
+            de.neemann.gui.language.Language lang = de.neemann.digital.lang.Lang.currentLanguage();
+            if (lang != null && lang.getName() != null) {
+                return lang.getName().toLowerCase(Locale.ROOT).startsWith("zh");
+            }
+        } catch (Throwable ignored) { }
+        return Locale.getDefault().getLanguage().equals("zh");
+    }
+
     public static String words(String chinese, String english) {
-        return Locale.getDefault().getLanguage().equals("zh") ? chinese : english;
+        return isChinese() ? chinese : english;
     }
 
     /** A bounded hover transition. No timer runs while a control is idle. */

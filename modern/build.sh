@@ -142,87 +142,151 @@ cmd_deps() {
         rm /tmp/maven.tar.gz
         ok "Maven installed to /tmp/apache-maven-3.9.16/"
     fi
+    # The runtime dependency jars the modern UI needs (FlatLaf, JNA and the
+    # libraries Digital itself uses). They are resolved from the local Maven
+    # cache at build time; download them into modern/lib/ when the cache is
+    # empty, so a clean clone can build with just a JDK.
+    log "checking runtime dependency jars in modern/lib/..."
+    mkdir -p modern/lib
+    local dep
+    for dep in \
+        "com/formdev/flatlaf/3.7/flatlaf-3.7.jar" \
+        "net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar" \
+        "com/thoughtworks/xstream/xstream/1.4.21/xstream-1.4.21.jar" \
+        "io/github/x-stream/mxparser/1.2.2/mxparser-1.2.2.jar" \
+        "xmlpull/xmlpull/1.1.3.1/xmlpull-1.1.3.1.jar" \
+        "org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar" \
+        "org/slf4j/slf4j-simple/2.0.16/slf4j-simple-2.0.16.jar" \
+        "org/json/json/20220924/json-20220924.jar"; do
+        local name; name=$(basename "$dep")
+        if [[ -f "modern/lib/$name" || -f "$HOME/.m2/repository/$dep" ]]; then
+            log "$name present"
+            continue
+        fi
+        [[ -n "${OFFLINE:-}" ]] && fail "OFFLINE set but $name is missing"
+        log "downloading $name..."
+        # The Aliyun mirror is tried first: it is reachable from mainland
+        # China, where repo1.maven.org often is not.
+        local url="https://maven.aliyun.com/repository/public/$dep"
+        if ! curl -fsSL --max-time 120 -o "modern/lib/$name" "$url"; then
+            url="https://repo1.maven.org/maven2/$dep"
+            curl -fsSL --max-time 120 -o "modern/lib/$name" "$url" \
+                || { rm -f "modern/lib/$name"; fail "could not download $name"; }
+        fi
+        ok "$name installed to modern/lib/"
+    done
 }
+
 
 cmd_clean() {
     hdr "clean"
-    rm -rf .build modern/dist source/target
-    ok "removed .build, modern/dist, source/target"
+    rm -rf .build modern/dist modern/lib target
+    ok "removed .build, modern/dist, modern/lib, target"
 }
 
 cmd_jar() {
     hdr "jar"
     local JDK; JDK=$(detect_jdk) || fail "JDK 21 not found (run: ./build.sh deps)"
     mkdir -p .build/classes modern/dist
-    # Prefer the current Maven artifact. The repository-root Digital.jar can
-    # be an older upstream jar and silently ships stale CLI/UI classes.
-    local BASE_JAR="target/Digital.jar"
-    [[ -f "$BASE_JAR" ]] || BASE_JAR="Digital.jar"
-    [[ -f "$BASE_JAR" ]] || fail "Digital.jar not found; run: ./build.sh jlink"
-    # Resolve JNA (needed by Vibrancy.java), falling back to staged/bundled jars
-    # so './build.sh jar' and './build.sh app' work without running Maven first.
-    local JNA_JAR=""
-    for candidate in \
-        "$HOME/.m2/repository/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar" \
-        ".build/staging/jna-5.14.0.jar" \
-        "modern/dist/Digital.app/Contents/app/jna-5.14.0.jar"; do
-        if [[ -f "$candidate" ]]; then JNA_JAR="$candidate"; break; fi
+    # Resolve the compile-time dependencies. The local Maven cache is checked
+    # first, then the jars downloaded into modern/lib by './build.sh deps'.
+    # None of this needs a Maven build, so a clean clone with just a JDK and
+    # these dependency jars can already produce a working Digital.jar.
+    local deps=() spec name rel path candidate
+    for spec in \
+        "flatlaf-3.7.jar com/formdev/flatlaf/3.7" \
+        "xstream-1.4.21.jar com/thoughtworks/xstream/xstream/1.4.21" \
+        "mxparser-1.2.2.jar io/github/x-stream/mxparser/1.2.2" \
+        "xmlpull-1.1.3.1.jar xmlpull/xmlpull/1.1.3.1" \
+        "slf4j-api-2.0.16.jar org/slf4j/slf4j-api/2.0.16" \
+        "slf4j-simple-2.0.16.jar org/slf4j/slf4j-simple/2.0.16" \
+        "json-20220924.jar org/json/json/20220924" \
+        "jna-5.14.0.jar net/java/dev/jna/jna/5.14.0"; do
+        name="${spec%% *}"; rel="${spec#* }"
+        path=""
+        for candidate in \
+            "$HOME/.m2/repository/$rel/$name" \
+            "modern/lib/$name" \
+            ".build/staging/$name" \
+            "modern/dist/Digital.app/Contents/app/$name"; do
+            if [[ -f "$candidate" ]]; then path="$candidate"; break; fi
+        done
+        [[ -n "$path" ]] || fail "missing dependency $name — run './build.sh deps' or 'mvn package' once"
+        deps+=("$path")
     done
-    [[ -n "$JNA_JAR" ]] || fail "jna-5.14.0.jar not found — run './build.sh jlink' once so Maven downloads it"
-    log "compiling modern UI overlay (target release 21)..."
+    printf '%s\n' "${deps[@]}" > .build/deps.txt
+    log "compiling all Java sources (target release 21)..."
+    rm -rf .build/classes && mkdir -p .build/classes
+    find src/main/java -name '*.java' ! -name '._*' > .build/sources.txt
+    local cp; cp=$(IFS=:; echo "${deps[*]}")
     "$JDK/bin/javac" --release 21 -encoding UTF-8 \
-        -cp "$BASE_JAR:modern/lib/flatlaf-3.7.jar:$JNA_JAR" \
+        -cp "$cp" \
         -d .build/classes \
-        src/main/java/de/neemann/digital/gui/modern/ModernUI.java \
-        src/main/java/de/neemann/digital/gui/modern/Vibrancy.java \
-        src/main/java/de/neemann/digital/gui/modern/InlineFindBar.java \
-        src/main/java/de/neemann/digital/gui/modern/ModernInspectorPanel.java \
-        src/main/java/de/neemann/digital/gui/modern/CircuitTabBar.java \
-        src/main/java/de/neemann/digital/gui/modern/AutoSaveManager.java \
-        src/main/java/de/neemann/digital/gui/modern/TouchOverlayBar.java \
-        src/main/java/de/neemann/gui/IconCreator.java \
-        src/main/java/de/neemann/gui/Mouse.java \
-        src/main/java/de/neemann/gui/MyFileChooser.java \
-        src/main/java/de/neemann/digital/gui/SaveAsHelper.java \
-        src/main/java/de/neemann/digital/gui/components/tree/SelectTree.java \
-        src/main/java/de/neemann/digital/gui/Main.java \
-        src/main/java/de/neemann/digital/gui/components/CircuitComponent.java \
-        src/main/java/de/neemann/digital/gui/components/data/GraphComponent.java \
-        src/main/java/de/neemann/digital/gui/components/table/ExpressionComponent.java \
-        src/main/java/de/neemann/digital/gui/components/karnaugh/KarnaughMapComponent.java \
-        src/main/java/de/neemann/digital/draw/library/ElementLibrary.java \
-        src/main/java/de/neemann/digital/draw/library/LibraryNode.java \
-        src/main/java/de/neemann/digital/draw/shapes/InputShape.java \
-        src/main/java/de/neemann/digital/draw/graphics/ColorScheme.java \
-        src/main/java/de/neemann/digital/draw/graphics/GraphicSwing.java \
-        src/main/java/de/neemann/digital/fsm/gui/FSMComponent.java
+        @.build/sources.txt
     find .build/classes -name '._*' -delete 2>/dev/null || true
-    cp "$BASE_JAR" modern/dist/Digital.jar
-    COPYFILE_DISABLE=1 "$JDK/bin/jar" uf modern/dist/Digital.jar -C .build/classes . -C modern/resources .
-    cp modern/lib/flatlaf-3.7.jar modern/dist/
+    log "building self-contained Digital.jar (classes + resources + dependencies)..."
+    export DIGITAL_DEPS="$cp"
+    python3 - <<'PYFATJAR'
+import os, zipfile, pathlib, datetime
 
-    # Rewrite the manifest so Main-Class and Class-Path are set correctly.
-    # Done in Python so we don't need a maven build just for the manifest.
-    log "rewriting MANIFEST.MF..."
-    python3 - <<'PYMANIFEST'
-import zipfile, pathlib, datetime
-p = pathlib.Path('modern/dist/Digital.jar')
-with zipfile.ZipFile(p) as z:
-    entries = [(i, z.read(i)) for i in z.infolist()]
-with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED) as z:
-    for i, data in entries:
-        if i.filename == 'META-INF/MANIFEST.MF':
-            ts = datetime.datetime.now().strftime('%Y-%m-%d')
-            data = (b'Manifest-Version: 1.0\n'
-                    b'Main-Class: de.neemann.digital.gui.Main\n'
-                    b'Class-Path: flatlaf-3.7.jar\n'
-                    b'Build-SCM-Revision: v0.31-modern\n'
-                    b'Build-Time: ' + ts.encode() + b'\n\n')
-        z.writestr(i, data)
-PYMANIFEST
+deps = [p for p in os.environ.get("DIGITAL_DEPS", "").split(":") if p]
+out = pathlib.Path("modern/dist/Digital.jar")
+classes = pathlib.Path(".build/classes")
+resources = pathlib.Path("src/main/resources")
+seen = set()
+services = {}
+
+def skip(name):
+    upper = name.upper()
+    if name.startswith("._") or "/._" in name:
+        return True
+    if upper == "META-INF/MANIFEST.MF":
+        return True
+    if upper.startswith("META-INF/") and upper.endswith((".SF", ".DSA", ".RSA")):
+        return True
+    if name == "module-info.class" or name.endswith("/module-info.class"):
+        return True
+    return False
+
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+    for base in (classes, resources):
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            name = p.relative_to(base).as_posix()
+            if skip(name) or name in seen:
+                continue
+            seen.add(name)
+            zout.writestr(name, p.read_bytes())
+    for jar in deps:
+        with zipfile.ZipFile(jar) as zin:
+            for info in zin.infolist():
+                name = info.filename
+                if info.is_dir() or skip(name):
+                    continue
+                if name.startswith("META-INF/services/"):
+                    services.setdefault(name, []).append(zin.read(name))
+                    continue
+                if name in seen:
+                    continue
+                seen.add(name)
+                zout.writestr(name, zin.read(name))
+    for name, chunks in services.items():
+        merged = b"\n".join(c.strip() for c in chunks if c.strip()) + b"\n"
+        zout.writestr(name, merged)
+    ts = datetime.datetime.now().strftime("%Y-%m-%d")
+    zout.writestr("META-INF/MANIFEST.MF", (
+        b"Manifest-Version: 1.0\n"
+        b"Main-Class: de.neemann.digital.gui.Main\n"
+        b"Build-SCM-Revision: v1.0.0\n"
+        b"Build-Time: " + ts.encode() + b"\n"
+        b"SplashScreen-Image: icons/splash.png\n\n"))
+print(f"Digital.jar: {out.stat().st_size / 1024 / 1024:.1f} MB, {len(seen)} entries")
+PYFATJAR
     ok "modern/dist/Digital.jar ($(du -h modern/dist/Digital.jar | cut -f1))"
 }
-
 cmd_vibrancy() {
     hdr "vibrancy"
     local SRC="$ROOT/modern/native/vibrancy/build.sh"
@@ -259,22 +323,25 @@ cmd_iconset() {
 
 cmd_jlink() {
     hdr "jlink"
-    local JDK MVN; JDK=$(detect_jdk) || fail "JDK 21 not found"
-    MVN=$(detect_maven) || fail "Maven not found (run: ./build.sh deps)"
+    local JDK; JDK=$(detect_jdk) || fail "JDK 21 not found"
     cmd_vibrancy
-    log "mvn -DskipTests package (one-time classpath + dependencies resolution)..."
-    (cd source && JAVA_HOME="$JDK" "$MVN" -B -Dcheckstyle.skip -Denforcer.skip \
-        -Djacoco.skip -Dmaven.javadoc.skip -Dgit.commit.id.describe=v0.31-modern package >/dev/null)
-    ok "classes built"
-
+    cmd_jar
+    local deps_cp; deps_cp=$(tr '\n' ':' < .build/deps.txt)
     log "computing module set with jdeps..."
     local mods
-    mods=$("$JDK/bin/jdeps" --print-module-deps --module-path "target/Digital.jar" \
-        --add-modules=ALL-MODULE-PATH --ignore-missing-deps \
-        target/classes 2>/dev/null | tr -d '\n' || true)
+    # --multi-release is required: flatlaf-3.7.jar is a multi-release jar
+    # and jdeps refuses to scan it otherwise.
+    mods=$("$JDK/bin/jdeps" --print-module-deps --multi-release 21 \
+        --module-path "$JDK/jmods" \
+        --class-path "$deps_cp" \
+        --ignore-missing-deps \
+        .build/classes 2>/dev/null | tr -d '\n' || true)
     [[ -z "$mods" ]] && mods="java.base,java.desktop,java.logging,java.xml,java.datatransfer,java.prefs,java.net.http,jdk.crypto.ec"
     log "modules: $mods"
     log "running jlink..."
+    # jlink refuses to write into an existing directory, so drop the previous
+    # runtime image first.
+    rm -rf modern/dist/runtime
     "$JDK/bin/jlink" \
         --module-path "$JDK/jmods" \
         --add-modules "$mods" \
@@ -285,8 +352,7 @@ cmd_jlink() {
     log "repackaging app + dependencies into modern/dist/Digital-app/..."
     mkdir -p modern/dist/Digital-app/lib
     cp -r modern/dist/runtime/* modern/dist/Digital-app/
-    cp target/digital-1.0.0.jar modern/dist/Digital-app/lib/
-    cp modern/lib/flatlaf-3.7.jar modern/dist/Digital-app/lib/
+    cp modern/dist/Digital.jar modern/dist/Digital-app/lib/
     # Copy the native vibrancy dylib if it was built (macOS host only).
     if [[ -f modern/dist/native/libDigitalVibrancy.dylib ]]; then
         mkdir -p modern/dist/Digital-app/native
@@ -304,7 +370,6 @@ LAUNCHER
     chmod +x modern/dist/Digital-app/Digital
     ok "modern/dist/Digital-app ready (launcher + runtime + jars + native)"
 }
-
 _stage_jar_for_jpackage() {
     # Builds the staging dir jpackage needs: Digital.jar (with ModernUI overlay
     # classes and modern resources) PLUS all of its maven-resolved runtime
@@ -313,8 +378,12 @@ _stage_jar_for_jpackage() {
     # Always rebuild the overlay before packaging. Reusing an older jar here
     # makes a successful .app silently contain stale UI classes.
     cmd_jar
-    [[ -f modern/lib/flatlaf-3.7.jar ]] || fail "modern/lib/flatlaf-3.7.jar missing"
-    [[ -f target/digital-1.0.0.jar ]] || cmd_jlink  # ensures classes
+    # The dependency jars were resolved by cmd_jar into .build/deps.txt;
+    # copy those next to Digital.jar so jpackage wires them onto the classpath.
+    [[ -f .build/deps.txt ]] || fail ".build/deps.txt missing; run './modern/build.sh jar' first"
+    # The MCP server launches the GUI through modern/dist/runtime/bin/java,
+    # so the managed runtime has to exist before the app is packaged.
+    [[ -x modern/dist/runtime/bin/java ]] || cmd_jlink
     local JDK; JDK=$(detect_jdk) || fail "JDK 21 not found"
     rm -rf .build/staging
     mkdir -p .build/staging
@@ -325,22 +394,11 @@ _stage_jar_for_jpackage() {
     # target/classes here silently discarded those classes and made a
     # successful DMG contain the old UI.
     cp modern/dist/Digital.jar "$SHADED"
-    # Copy all runtime dependency jars into the staging dir so jpackage
-    # wires them onto the classpath.
-    log "collecting runtime dependency jars into staging..."
-    cp modern/lib/flatlaf-3.7.jar .build/staging/
-    local m2="${HOME}/.m2/repository"
-    for j in \
-        "$m2/com/formdev/flatlaf/3.7/flatlaf-3.7.jar" \
-        "$m2/com/thoughtworks/xstream/xstream/1.4.21/xstream-1.4.21.jar" \
-        "$m2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar" \
-        "$m2/org/slf4j/slf4j-simple/2.0.16/slf4j-simple-2.0.16.jar" \
-        "$m2/org/json/json/20220924/json-20220924.jar" \
-        "$m2/io/github/x-stream/mxparser/1.2.2/mxparser-1.2.2.jar" \
-        "$m2/xmlpull/xmlpull/1.1.3.1/xmlpull-1.1.3.1.jar" \
-        "$m2/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar"; do
-        [[ -f "$j" ]] && cp "$j" .build/staging/
-    done
+    # Digital.jar is already self-contained (classes + resources + all
+    # runtime dependencies), so it is the only jar the staging dir needs.
+    # Shipping the dependency jars next to it would duplicate every class.
+    log "staging the self-contained Digital.jar..."
+
     # Bundle the standard 74xx / DIL Chips / RAMs component library alongside
     # Digital.jar so ElementLibrary.getLibPath() discovers Contents/app/lib.
     local LIB_SRC=""
@@ -365,6 +423,11 @@ _stage_jar_for_jpackage() {
     for f in LICENSE-Digital.txt LICENSE-FlatLaf.txt LICENSE-Lucide.txt; do
         cp "modern/dist/$f" .build/staging/ 2>/dev/null || true
     done
+    # macOS writes AppleDouble sidecar files (._*) next to copied files on
+    # exFAT volumes. jpackage aborts with FileAlreadyExistsException when it
+    # finds one next to an input file, so strip them after every copy is done.
+    find .build/staging -name '._*' -delete 2>/dev/null || true
+    find .build/staging -name '.DS_Store' -delete 2>/dev/null || true
 }
 
 # Bundle libDigitalVibrancy.dylib into a jpackage-produced .app and wire
@@ -409,6 +472,12 @@ _bundle_native_into_app() {
         fi
     fi
 
+    # macOS creates AppleDouble sidecar files (._*) on exFAT volumes when a
+    # file is written next to its siblings. codesign refuses to seal a bundle
+    # that contains them ("In subcomponent: .../._Info.plist"), so strip them
+    # right before signing - after the dylib copy and the plist patch.
+    find "$app" -name '._*' -delete 2>/dev/null || true
+
     # jpackage signs the app before this function runs. Copying the native
     # library and changing Info.plist afterwards invalidates that signature,
     # which makes Finder report the misleading "no permission ... (null)".
@@ -439,8 +508,12 @@ cmd_app() {
         cmd_iconset
         iconutil -c icns modern/assets/Digital.iconset -o modern/assets/Digital.icns
     }
-    rm -rf modern/dist/Digital.app
-    log "jpackage --type app-image..."
+    # jpackage copies the whole JRE into the bundle. On an exFAT volume macOS
+    # creates AppleDouble sidecar files (._*) next to every copied file, and
+    # jpackage's own codesign step then fails on them. Build the bundle on a
+    # local APFS volume first and move the finished app afterwards.
+    local build_dest; build_dest=$(mktemp -d "${TMPDIR:-/tmp}/digital-jpackage.XXXXXX")
+    log "jpackage --type app-image (into $build_dest)..."
     set +e
     "$JDK/bin/jpackage" \
         --type app-image \
@@ -459,18 +532,25 @@ cmd_app() {
         --java-options "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED" \
         --java-options "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED" \
         --java-options "--add-opens=java.desktop/java.awt.peer=ALL-UNNAMED" \
-        --dest modern/dist
+        --dest "$build_dest"
     local jpackage_status=$?
     set -e
     # Some macOS/JDK combinations return non-zero while trying to adjust the
     # signature of the bundled runtime, even though the app-image is complete.
     # Keep going only when the expected bundle exists; the final signing below
     # is authoritative after the native library is injected.
-    if [[ "$jpackage_status" -ne 0 && ! -d modern/dist/Digital.app ]]; then
-        fail "jpackage failed and did not produce modern/dist/Digital.app"
+    if [[ "$jpackage_status" -ne 0 && ! -d "$build_dest/Digital.app" ]]; then
+        rm -rf "$build_dest"
+        fail "jpackage failed and did not produce Digital.app"
     elif [[ "$jpackage_status" -ne 0 ]]; then
         warn "jpackage returned $jpackage_status; continuing with final bundle signing"
     fi
+    # Move the bundle onto the target volume without letting macOS generate
+    # AppleDouble sidecars on the way.
+    rm -rf modern/dist/Digital.app
+    COPYFILE_DISABLE=1 cp -R "$build_dest/Digital.app" modern/dist/Digital.app
+    rm -rf "$build_dest"
+    find modern/dist/Digital.app -name '._*' -delete 2>/dev/null || true
     _bundle_native_into_app modern/dist/Digital.app
     if [[ -d modern/dist/Digital.app ]]; then
         local size; size=$(du -sh modern/dist/Digital.app | cut -f1)
@@ -479,7 +559,6 @@ cmd_app() {
         fail "jpackage did not produce modern/dist/Digital.app"
     fi
 }
-
 cmd_dmg() {
     hdr "dmg"
     local JDK; JDK=$(detect_jdk) || fail "JDK 21 not found"
@@ -510,24 +589,13 @@ cmd_dmg() {
 
 cmd_native() {
     hdr "native"
-    local JDK GRAAL MVN
+    local JDK GRAAL
     JDK=$(detect_jdk)    || fail "JDK 21 not found"
     GRAAL=$(detect_graalvm) || fail "GraalVM not found (set GRAALVM=... or run WITH_GRAALVM=1 ./build.sh deps)"
-    MVN=$(detect_maven)  || fail "Maven not found"
-    log "mvn -DskipTests package (build classpath)..."
-    (cd source && JAVA_HOME="$JDK" "$MVN" -B -Dcheckstyle.skip -Denforcer.skip \
-        -Djacoco.skip -Dmaven.javadoc.skip -Dgit.commit.id.describe=v0.31-modern package >/dev/null)
+    cmd_jar
     log "native-image (this takes ~1 min, produces ~54 MB binary)..."
-    local CP="target/digital-1.0.0.jar"
-    CP+=":$HOME/.m2/repository/com/formdev/flatlaf/3.7/flatlaf-3.7.jar"
-    CP+=":$HOME/.m2/repository/com/thoughtworks/xstream/xstream/1.4.21/xstream-1.4.21.jar"
-    CP+=":$HOME/.m2/repository/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
-    CP+=":$HOME/.m2/repository/org/slf4j/slf4j-simple/2.0.16/slf4j-simple-2.0.16.jar"
-    CP+=":$HOME/.m2/repository/org/json/json/20220924/json-20220924.jar"
-    CP+=":$HOME/.m2/repository/io/github/x-stream/mxparser/1.2.2/mxparser-1.2.2.jar"
-    CP+=":$HOME/.m2/repository/xmlpull/xmlpull/1.1.3.1/xmlpull-1.1.3.1.jar"
     JAVA_HOME="$GRAAL" "$GRAAL/bin/native-image" \
-        -cp "$CP" \
+        -cp "modern/dist/Digital.jar" \
         --no-fallback \
         -H:+ReportExceptionStackTraces \
         --initialize-at-build-time=org.slf4j.simple.SimpleLogger \
@@ -535,105 +603,22 @@ cmd_native() {
         de.neemann.digital.gui.Main
     ok "modern/dist/digital ($(du -h modern/dist/digital | cut -f1) standalone binary)"
 }
-
 cmd_portable() {
     hdr "portable"
     cmd_jar
     rm -rf .build/portable modern/dist/Digital-modern.zip
     mkdir -p .build/portable/Digital
 
-    log "building self-contained fat-jar (Digital.jar + runtime dependencies)..."
-    python3 - <<'PYFATJAR'
-import zipfile, pathlib, datetime
-
-base_jar = pathlib.Path("modern/dist/Digital.jar")
-out_jar = pathlib.Path(".build/portable/Digital/Digital.jar")
-
-dep_names = [
-    "flatlaf-3.7.jar",
-    "xstream-1.4.21.jar",
-    "slf4j-api-2.0.16.jar",
-    "slf4j-simple-2.0.16.jar",
-    "json-20220924.jar",
-    "mxparser-1.2.2.jar",
-    "xmlpull-1.1.3.1.jar",
-    "jna-5.14.0.jar",
-]
-search_dirs = [
-    pathlib.Path("modern/lib"),
-    pathlib.Path(".build/staging"),
-    pathlib.Path("modern/dist/Digital.app/Contents/app"),
-    pathlib.Path.home() / ".m2/repository",
-]
-
-dep_jars = []
-for name in dep_names:
-    found = None
-    for d in search_dirs:
-        if not d.exists():
-            continue
-        direct = d / name
-        if direct.is_file():
-            found = direct
-            break
-        if d.name == "repository":
-            matches = list(d.rglob(name))
-            if matches:
-                found = matches[0]
-                break
-    if found:
-        dep_jars.append(found)
-    else:
-        raise SystemExit(f"Missing runtime dependency jar: {name}")
-
-seen = set()
-services = {}
-
-def should_skip(name):
-    if "/._" in name or name.startswith("._"):
-        return True
-    upper = name.upper()
-    if upper == "META-INF/MANIFEST.MF":
-        return True
-    if upper.startswith("META-INF/") and (upper.endswith(".SF") or upper.endswith(".DSA") or upper.endswith(".RSA")):
-        return True
-    if name == "module-info.class" or name.endswith("/module-info.class"):
-        return True
-    return False
-
-with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED) as zout:
-    for jar_path in [base_jar] + dep_jars:
-        with zipfile.ZipFile(jar_path, "r") as zin:
-            for info in zin.infolist():
-                name = info.filename
-                if info.is_dir() or should_skip(name):
-                    continue
-                data = zin.read(name)
-                if name.startswith("META-INF/services/"):
-                    services.setdefault(name, []).append(data)
-                    continue
-                if name in seen:
-                    continue
-                seen.add(name)
-                zout.writestr(name, data)
-    for svc_name, chunks in services.items():
-        merged = b"\n".join(c.strip() for c in chunks if c.strip()) + b"\n"
-        zout.writestr(svc_name, merged)
-    ts = datetime.datetime.now().strftime("%Y-%m-%d")
-    manifest = (
-        b"Manifest-Version: 1.0\n"
-        b"Main-Class: de.neemann.digital.gui.Main\n"
-        b"Build-SCM-Revision: v0.31-modern\n"
-        b"Build-Time: " + ts.encode() + b"\n"
-        b"SplashScreen-Image: icons/splash.png\n\n"
-    )
-    zout.writestr("META-INF/MANIFEST.MF", manifest)
-print(f"Fat-JAR built: {out_jar} ({out_jar.stat().st_size / (1024*1024):.1f} MB, {len(seen)} entries)")
-PYFATJAR
+    # Digital.jar is already self-contained: the compiled classes, the
+    # resources and every runtime dependency are merged into it.
+    log "collecting the self-contained Digital.jar..."
+    cp modern/dist/Digital.jar .build/portable/Digital/Digital.jar
 
     local LIB_SRC=""
-    if [[ -d lib ]]; then LIB_SRC="lib"
-    elif [[ -d src/main/dig/lib ]]; then LIB_SRC="src/main/dig/lib"
+    if [[ -d lib ]]; then
+        LIB_SRC="lib"
+    elif [[ -d src/main/dig/lib ]]; then
+        LIB_SRC="src/main/dig/lib"
     fi
     if [[ -n "$LIB_SRC" ]]; then
         COPYFILE_DISABLE=1 cp -R "$LIB_SRC" .build/portable/Digital/lib
@@ -651,14 +636,15 @@ PYFATJAR
     (cd .build/portable && COPYFILE_DISABLE=1 zip -rq "$ROOT/modern/dist/Digital-modern.zip" Digital)
     ok "modern/dist/Digital-modern.zip ($(du -h modern/dist/Digital-modern.zip | cut -f1))"
 }
-
 cmd_all() {
     cmd_vibrancy
     cmd_jar
     cmd_portable
     cmd_app
     [[ -x "$(detect_graalvm 2>/dev/null || true)" ]] && cmd_native || warn "skipping native (GraalVM not installed)"
-    [[ -x "$(detect_maven 2>/dev/null || true)" ]] && cmd_jlink  || warn "skipping jlink (Maven not installed)"
+    # jlink only needs a JDK now: the module set is derived from the compiled
+    # classes, so it must not be gated on Maven being installed.
+    cmd_jlink
 }
 
 # ---- entrypoint --------------------------------------------------------------
