@@ -183,6 +183,8 @@ public final class ModernUI {
         UIManager.put("Table.rowHeight", scaled(30));
         UIManager.put("TableHeader.height", scaled(32));
         UIManager.put("Tree.rowHeight", scaled(32));
+        // Compensate for FlatLaf UIScale multiplying ScrollBar.width by font scale
+        UIManager.put("ScrollBar.width", Math.max(6, Math.round(10f / Math.max(1.0f, uiScale()))));
         if (!GraphicsEnvironment.isHeadless()) {
             FlatLaf.updateUI();
             for (Window window : Window.getWindows()) {
@@ -331,6 +333,7 @@ public final class ModernUI {
         UIManager.put("Tree.selectionBackground", selection);
         UIManager.put("Tree.selectionForeground", ink);
         UIManager.put("ToolTip.background", tooltip);
+        UIManager.put("ScrollBar.width", Math.max(6, Math.round(10f / Math.max(1.0f, uiScale()))));
         // Eliminate light 1px top hairline border on Windows dark mode title bars
         UIManager.put("TitlePane.background", toolbar);
         UIManager.put("TitlePane.inactiveBackground", toolbar);
@@ -350,10 +353,20 @@ public final class ModernUI {
         if (component instanceof JToolBar bar) {
             bar.setBackground(toolbar);
             for (Component child : bar.getComponents()) styleToolbarChild(child);
+        } else if (component instanceof JScrollBar sb) {
+            int w = isTouchMode() ? 12 : 10;
+            sb.setPreferredSize(sb.getOrientation() == JScrollBar.VERTICAL
+                    ? new Dimension(w, 0) : new Dimension(0, w));
         } else if (component instanceof JPanel panel
                 && Boolean.TRUE.equals(panel.getClientProperty("modern.sidebar"))) {
             boolean nativeVibrancy = Vibrancy.isAvailable();
             panel.setBackground(nativeVibrancy ? new Color(0, 0, 0, 0) : surface);
+            int sidebarW = scaled(252);
+            panel.setPreferredSize(new Dimension(sidebarW, 500));
+            if (panel.getParent() instanceof JSplitPane sp && panel.isVisible()) {
+                int maxW = Math.max(220, sp.getWidth() - 420);
+                sp.setDividerLocation(Math.min(sidebarW, maxW));
+            }
         } else if (component instanceof JPanel panel
                 && Boolean.TRUE.equals(panel.getClientProperty("modern.toolbarPanel"))) {
             panel.setBackground(toolbar);
@@ -474,10 +487,15 @@ public final class ModernUI {
         } else if (component instanceof JScrollPane scroll) {
             if (scroll.getBorder() == null || scroll.getBorder() instanceof UIResource)
                 scroll.setBorder(UIManager.getBorder("ScrollPane.border"));
-            if (scroll.getVerticalScrollBar() != null)
+            int sbW = isTouchMode() ? 12 : 10;
+            if (scroll.getVerticalScrollBar() != null) {
                 scroll.getVerticalScrollBar().setUnitIncrement(18);
-            if (scroll.getHorizontalScrollBar() != null)
+                scroll.getVerticalScrollBar().setPreferredSize(new Dimension(sbW, 0));
+            }
+            if (scroll.getHorizontalScrollBar() != null) {
                 scroll.getHorizontalScrollBar().setUnitIncrement(18);
+                scroll.getHorizontalScrollBar().setPreferredSize(new Dimension(0, sbW));
+            }
         } else if (component instanceof JSplitPane split) {
             split.setContinuousLayout(true);
             split.setDividerSize(Math.max(1, split.getDividerSize()));
@@ -766,7 +784,7 @@ public final class ModernUI {
 
     public static void decorateSidebar(JPanel panel, JPanel field, JTextField search, JButton clear, JTree tree) {
         panel.setMinimumSize(new Dimension(0, 0));
-        panel.setPreferredSize(new Dimension(252, 500));
+        panel.setPreferredSize(new Dimension(scaled(252), 500));
         panel.setBorder(new EmptyBorder(20, 14, 12, 14));
         boolean nativeVibrancy = Vibrancy.isAvailable();
         Color sidebarBackground = nativeVibrancy
@@ -843,8 +861,8 @@ public final class ModernUI {
         if (!visible && from > 20) split.putClientProperty("modern.sidebarWidth", from);
 
         Object saved = split.getClientProperty("modern.sidebarWidth");
-        int desired = saved instanceof Integer ? (Integer) saved : 252;
-        int to = visible ? Math.min(desired, Math.max(220, split.getWidth() - 480)) : 0;
+        int desired = saved instanceof Integer ? Math.max((Integer) saved, scaled(252)) : scaled(252);
+        int to = visible ? Math.min(desired, Math.max(220, split.getWidth() - 420)) : 0;
 
         if (REDUCE_MOTION || !split.isShowing()) {
             split.setDividerLocation(to);

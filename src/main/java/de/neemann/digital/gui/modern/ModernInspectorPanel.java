@@ -45,7 +45,7 @@ public final class ModernInspectorPanel extends JPanel {
         super(new BorderLayout(0, 10));
         this.circuitComponent = circuitComponent;
         this.library = library;
-        setPreferredSize(new Dimension(256, 500));
+        setPreferredSize(new Dimension(ModernUI.scaled(256), 500));
         setMinimumSize(new Dimension(0, 0));
         setBorder(new EmptyBorder(16, 14, 14, 14));
         putClientProperty("modern.surfacePanel", true);

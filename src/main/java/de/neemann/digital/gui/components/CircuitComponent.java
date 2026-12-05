@@ -298,12 +298,13 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 }
                 return;
             }
-            // Two-finger pinch-to-zoom on Windows (Ctrl+MouseWheel) and physical
-            // mouse scroll wheel both zoom smoothly around the cursor.
+            // Two-finger pinch-to-zoom on Windows / iOS touch bridge (Ctrl+MouseWheel):
+            // spreading two fingers outward produces positive notches -> zoom IN.
+            // Plain physical mouse scroll wheel keeps standard zoom behavior.
             final double f;
             if (e.isMetaDown() || e.isControlDown()) {
                 double notches = precise != 0.0 ? precise : e.getWheelRotation();
-                f = Math.pow(0.93, notches);
+                f = Math.pow(0.93, -notches);
             } else {
                 f = Math.pow(0.95, e.getWheelRotation());
             }

@@ -490,7 +490,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 modernSplit.setBackground(new Color(0, 0, 0, 0));
                 modernSplit.setDividerSize(1);
                 modernSplit.setResizeWeight(0);
-                modernSplit.setDividerLocation(252);
+                modernSplit.setDividerLocation(de.neemann.digital.gui.modern.ModernUI.scaled(252));
                 componentOnPane = modernSplit;
                 getContentPane().add(componentOnPane, BorderLayout.CENTER);
                 revalidate();
@@ -2061,7 +2061,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
             inspectorPanel.refresh();
             rightInspectorSplit.setDividerSize(1);
             int w = rightInspectorSplit.getWidth();
-            if (w > 400) rightInspectorSplit.setDividerLocation(w - 260);
+            int inspW = de.neemann.digital.gui.modern.ModernUI.scaled(260);
+            if (w > inspW + 160) rightInspectorSplit.setDividerLocation(w - inspW);
         } else {
             rightInspectorSplit.setDividerSize(0);
         }
