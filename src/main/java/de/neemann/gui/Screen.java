@@ -43,39 +43,37 @@ public final class Screen {
     }
 
 
-    private static int getDefaultScreenResolution() {
-        try {
-            int dpi = Toolkit.getDefaultToolkit().getScreenResolution();
-
-            // plausibility check
-            int widthInPixel = Toolkit.getDefaultToolkit().getScreenSize().width;
-            int widthInInch = widthInPixel / dpi;
-            // most people don't use a screen larger than 27 inch, so the resolution is presumably wrong
-            if (widthInInch > 27)
-                // assume a 27 inch screen
-                dpi = widthInPixel / 27;
-
-            return dpi;
-        } catch (HeadlessException e) {
-            return 95;
-        }
-    }
-
     /**
      * @return the default font scaling in percent
      */
     public static int getDefaultFontScaling() {
-        if (IS_MAC)   // macOS has its own retina handling
-            return 100;
-
-        int dpi = getDefaultScreenResolution();
-        int s = (dpi * 100) / 96;
-        if (s > 95 && s < 105)
-            s = 100;
-        return s;
+        // Java 9+ (this project runs on Java 21) and FlatLaf natively handle OS
+        // HiDPI / display scaling on macOS, Windows, and Linux. Returning a DPI-
+        // derived percentage here causes double/triple scaling on HiDPI screens.
+        return 100;
     }
 
     private Screen() {
+        int fontScalingPercent = Settings.getInstance().get(Keys.SETTINGS_FONT_SCALING);
+        boolean flatLafActive = UIManager.getLookAndFeel() != null
+                && UIManager.getLookAndFeel().getClass().getName().startsWith("com.formdev.flatlaf.");
+
+        if (flatLafActive) {
+            // ModernUI + FlatLaf already manage UIManager defaultFont, icon sizing,
+            // and scrollbar width from SETTINGS_FONT_SCALING. Do not re-scale the
+            // already-scaled JLabel font or overwrite UIManager *.font / *.icon keys
+            // (which would square the scale factor and break live UI scaling).
+            int baseSize = 13;
+            int scaledSize = Math.max(10, Math.round(baseSize * (fontScalingPercent / 100.0f)));
+            Font uiFont = UIManager.getFont("defaultFont");
+            if (uiFont == null)
+                uiFont = new JLabel().getFont();
+            this.font = uiFont.deriveFont((float) scaledSize);
+            this.size = scaledSize;
+            this.scaling = ((float) scaledSize) / baseSize;
+            return;
+        }
+
         Font font;
         float scaling = 1;
         int size;
@@ -88,7 +86,6 @@ public final class Screen {
             font = new JLabel().getFont();
             size = font.getSize();
         }
-        int fontScalingPercent = Settings.getInstance().get(Keys.SETTINGS_FONT_SCALING);
         int s = fontScalingPercent * size / 100;
         if (s != size) {
             scaling = ((float) s) / size;

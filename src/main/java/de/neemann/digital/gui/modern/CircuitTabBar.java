@@ -24,6 +24,7 @@ public final class CircuitTabBar extends JPanel {
     }
 
     private final JPanel tabsContainer;
+    private final JButton addBtn;
     private final IntConsumer onSelect;
     private final IntConsumer onClose;
     private final Runnable onNewTab;
@@ -40,9 +41,9 @@ public final class CircuitTabBar extends JPanel {
         setBackground(ModernUI.toolbarColor());
         setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, ModernUI.borderColor()));
 
-        tabsContainer = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
+        tabsContainer = new JPanel(new FlowLayout(FlowLayout.LEFT, ModernUI.scaled(4), ModernUI.scaled(4)));
         tabsContainer.setOpaque(false);
-        tabsContainer.setBorder(new EmptyBorder(0, 8, 0, 4));
+        tabsContainer.setBorder(new EmptyBorder(0, ModernUI.scaled(8), 0, ModernUI.scaled(4)));
 
         JScrollPane scroll = new JScrollPane(tabsContainer,
                 ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER,
@@ -52,23 +53,32 @@ public final class CircuitTabBar extends JPanel {
         scroll.getViewport().setOpaque(false);
         add(scroll, BorderLayout.CENTER);
 
-        JButton addBtn = new JButton(ModernUI.icon("plus", 16));
+        addBtn = new JButton(ModernUI.icon("plus", ModernUI.scaled(16)));
         addBtn.setToolTipText(ModernUI.words(
                 "新建标签页 (" + ModernUI.shortcutHint("T") + ")",
                 "New Tab (" + ModernUI.shortcutHint("T") + ")"));
         addBtn.setFocusable(false);
-        addBtn.setContentAreaFilled(false);
-        addBtn.setBorder(new EmptyBorder(4, 10, 4, 10));
+        addBtn.setForeground(ModernUI.ink());
+        ModernUI.styleGhostButton(addBtn);
+        applyAddButtonScale();
         addBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         addBtn.addActionListener(e -> {
             if (this.onNewTab != null) this.onNewTab.run();
         });
         add(addBtn, BorderLayout.EAST);
         ModernUI.addTouchModeListener(() -> {
-            int p = ModernUI.isTouchMode() ? 8 : 4;
-            addBtn.setBorder(new EmptyBorder(p, 12, p, 12));
+            tabsContainer.setLayout(new FlowLayout(FlowLayout.LEFT, ModernUI.scaled(4), ModernUI.scaled(4)));
+            tabsContainer.setBorder(new EmptyBorder(0, ModernUI.scaled(8), 0, ModernUI.scaled(4)));
+            applyAddButtonScale();
             if (lastTabs != null) setTabs(lastTabs, lastActiveIndex);
         });
+    }
+
+    private void applyAddButtonScale() {
+        addBtn.setIcon(ModernUI.icon("plus", ModernUI.scaled(16)));
+        int vPad = ModernUI.scaled(ModernUI.isTouchMode() ? 8 : 4);
+        int hPad = ModernUI.scaled(ModernUI.isTouchMode() ? 12 : 10);
+        addBtn.setBorder(new EmptyBorder(vPad, hPad, vPad, hPad));
     }
 
     public void setTabs(List<? extends TabInfo> tabs, int activeIndex) {
@@ -91,7 +101,7 @@ public final class CircuitTabBar extends JPanel {
     }
 
     private JPanel createTabChip(TabInfo info, int index, boolean active, boolean showClose) {
-        JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3)) {
+        JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, ModernUI.scaled(6), ModernUI.scaled(3))) {
             private boolean hovered;
             {
                 addMouseListener(new MouseAdapter() {
@@ -111,14 +121,15 @@ public final class CircuitTabBar extends JPanel {
             protected void paintComponent(Graphics graphics) {
                 Graphics2D g = (Graphics2D) graphics.create();
                 ModernUI.applyQualityRenderingHints(g);
+                int arc = ModernUI.scaled(10);
                 if (active) {
                     g.setColor(ModernUI.surface());
-                    g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                    g.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
                     g.setColor(ModernUI.borderColor());
-                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
+                    g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, arc, arc);
                 } else if (hovered) {
                     g.setColor(ModernUI.sidebarHoverFill());
-                    g.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                    g.fillRoundRect(0, 0, getWidth(), getHeight(), arc, arc);
                 }
                 g.dispose();
                 super.paintComponent(graphics);
@@ -126,24 +137,31 @@ public final class CircuitTabBar extends JPanel {
         };
         boolean touch = ModernUI.isTouchMode();
         chip.setOpaque(false);
-        chip.setBorder(new EmptyBorder(touch ? 6 : 2, touch ? 12 : 8, touch ? 6 : 2, showClose ? (touch ? 6 : 4) : 12));
+        chip.setBorder(new EmptyBorder(
+                ModernUI.scaled(touch ? 6 : 2),
+                ModernUI.scaled(touch ? 12 : 8),
+                ModernUI.scaled(touch ? 6 : 2),
+                ModernUI.scaled(showClose ? (touch ? 6 : 4) : 12)));
         chip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         if (info.getToolTip() != null) chip.setToolTipText(info.getToolTip());
 
         String text = (info.isModified() ? "● " : "") + info.getTitle();
         JLabel lbl = new JLabel(text);
-        lbl.setFont(lbl.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, touch ? 13f : 12f));
+        lbl.setFont(lbl.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, ModernUI.scaledFont(touch ? 13f : 12f)));
         lbl.setForeground(active ? ModernUI.ink() : ModernUI.muted());
         chip.add(lbl);
 
         if (showClose) {
             JButton closeBtn = new JButton("×");
-            closeBtn.setFont(closeBtn.getFont().deriveFont(Font.PLAIN, touch ? 16f : 13f));
+            closeBtn.setFont(closeBtn.getFont().deriveFont(Font.PLAIN, ModernUI.scaledFont(touch ? 16f : 13f)));
             closeBtn.setForeground(ModernUI.muted());
             closeBtn.setFocusable(false);
-            closeBtn.setOpaque(false);
-            closeBtn.setContentAreaFilled(false);
-            closeBtn.setBorder(new EmptyBorder(touch ? 2 : 0, touch ? 8 : 4, touch ? 2 : 0, touch ? 8 : 4));
+            ModernUI.styleGhostButton(closeBtn);
+            closeBtn.setBorder(new EmptyBorder(
+                    ModernUI.scaled(touch ? 2 : 0),
+                    ModernUI.scaled(touch ? 8 : 4),
+                    ModernUI.scaled(touch ? 2 : 0),
+                    ModernUI.scaled(touch ? 8 : 4)));
             closeBtn.setToolTipText(ModernUI.words("关闭标签页", "Close Tab"));
             closeBtn.addActionListener(e -> onClose.accept(index));
             chip.add(closeBtn);

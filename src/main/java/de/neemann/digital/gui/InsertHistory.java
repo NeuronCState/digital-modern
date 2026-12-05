@@ -125,7 +125,9 @@ public class InsertHistory implements LibraryListener {
         private int time;
 
         private WrapperAction(InsertAction action, int componentPosition) {
-            super(action.getValue(Action.NAME).toString(), (Icon) action.getValue(Action.SMALL_ICON));
+            super(action.getValue(Action.NAME).toString(),
+                    de.neemann.digital.gui.modern.ModernUI.componentIcon(
+                            (Icon) action.getValue(Action.SMALL_ICON), 22, 20));
             this.action = action;
             this.componentPosition = componentPosition;
             time = mainTime++;
@@ -139,7 +141,9 @@ public class InsertHistory implements LibraryListener {
 
         public void update(LibraryNode n) {
             action.update(n);
-            putValue(Action.SMALL_ICON, action.getValue(Action.SMALL_ICON));
+            putValue(Action.SMALL_ICON,
+                    de.neemann.digital.gui.modern.ModernUI.componentIcon(
+                            (Icon) action.getValue(Action.SMALL_ICON), 22, 20));
         }
     }
 }

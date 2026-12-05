@@ -42,12 +42,12 @@ public final class ModernInspectorPanel extends JPanel {
     private boolean updating;
 
     public ModernInspectorPanel(CircuitComponent circuitComponent, ElementLibrary library) {
-        super(new BorderLayout(0, 10));
+        super(new BorderLayout(0, ModernUI.scaled(10)));
         this.circuitComponent = circuitComponent;
         this.library = library;
         setPreferredSize(new Dimension(ModernUI.scaled(256), 500));
         setMinimumSize(new Dimension(0, 0));
-        setBorder(new EmptyBorder(16, 14, 14, 14));
+        setBorder(new EmptyBorder(ModernUI.scaled(16), ModernUI.scaled(14), ModernUI.scaled(14), ModernUI.scaled(14)));
         putClientProperty("modern.surfacePanel", true);
         setBackground(ModernUI.surface());
 
@@ -56,23 +56,25 @@ public final class ModernInspectorPanel extends JPanel {
         header.setOpaque(false);
 
         headerTitle = new JLabel(ModernUI.words("属性检查器", "Inspector"));
-        headerTitle.setFont(headerTitle.getFont().deriveFont(Font.BOLD, 14f));
+        headerTitle.setFont(headerTitle.getFont().deriveFont(Font.BOLD, ModernUI.scaledFont(14f)));
         headerTitle.putClientProperty("modern.brand", true);
+        headerTitle.putClientProperty("modern.fontBase", 14f);
         headerTitle.setForeground(ModernUI.ink());
         headerTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         headerSubtitle = new JLabel(ModernUI.words("未选中元件", "No selection"));
-        headerSubtitle.setFont(headerSubtitle.getFont().deriveFont(11f));
+        headerSubtitle.setFont(headerSubtitle.getFont().deriveFont(ModernUI.scaledFont(11f)));
         headerSubtitle.putClientProperty("modern.muted", true);
+        headerSubtitle.putClientProperty("modern.fontBase", 11f);
         headerSubtitle.setForeground(ModernUI.muted());
-        headerSubtitle.setBorder(new EmptyBorder(3, 0, 0, 0));
+        headerSubtitle.setBorder(new EmptyBorder(ModernUI.scaled(3), 0, 0, 0));
         headerSubtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         header.add(headerTitle);
         header.add(headerSubtitle);
         add(header, BorderLayout.NORTH);
 
-        formBody = new JPanel();
+        formBody = new ScrollableBodyPanel();
         formBody.setLayout(new BoxLayout(formBody, BoxLayout.Y_AXIS));
         formBody.setOpaque(false);
 
@@ -82,6 +84,15 @@ public final class ModernInspectorPanel extends JPanel {
         scroll.getViewport().setOpaque(false);
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         add(scroll, BorderLayout.CENTER);
+
+        ModernUI.addTouchModeListener(() -> {
+            setPreferredSize(new Dimension(ModernUI.scaled(256), 500));
+            setBorder(new EmptyBorder(ModernUI.scaled(16), ModernUI.scaled(14), ModernUI.scaled(14), ModernUI.scaled(14)));
+            headerTitle.setFont(headerTitle.getFont().deriveFont(Font.BOLD, ModernUI.scaledFont(14f)));
+            headerSubtitle.setFont(headerSubtitle.getFont().deriveFont(ModernUI.scaledFont(11f)));
+            headerSubtitle.setBorder(new EmptyBorder(ModernUI.scaled(3), 0, 0, 0));
+            refresh();
+        });
 
         refresh();
     }
@@ -119,20 +130,25 @@ public final class ModernInspectorPanel extends JPanel {
                 elCount + " 个元件 · " + wCount + " 条导线",
                 elCount + " components · " + wCount + " wires"));
 
-        JLabel tip = new JLabel("<html><body style='width:190px'>"
-                + ModernUI.words("单击画布中的元件即可在此实时编辑常用属性，无需弹窗。",
-                "Select a component on the canvas to edit its properties live here.")
-                + "</body></html>");
-        tip.setFont(tip.getFont().deriveFont(12f));
-        tip.putClientProperty("modern.muted", true);
+        JTextArea tip = new JTextArea(ModernUI.words(
+                "单击画布中的元件即可在此实时编辑常用属性，无需弹窗。",
+                "Select a component on the canvas to edit its properties live here."));
+        tip.setEditable(false);
+        tip.setFocusable(false);
+        tip.setOpaque(false);
+        tip.setLineWrap(true);
+        tip.setWrapStyleWord(true);
+        tip.setFont(headerSubtitle.getFont().deriveFont(Font.PLAIN, ModernUI.scaledFont(12f)));
         tip.setForeground(ModernUI.muted());
         tip.setAlignmentX(Component.LEFT_ALIGNMENT);
-        tip.setBorder(new EmptyBorder(6, 0, 14, 0));
+        tip.setBorder(new EmptyBorder(ModernUI.scaled(6), 0, ModernUI.scaled(14), 0));
+        tip.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(96)));
         formBody.add(tip);
 
+        int btnH = ModernUI.scaled(34);
         JButton circuitAttrBtn = new JButton(Lang.get("menu_editAttributes"));
         circuitAttrBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        circuitAttrBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        circuitAttrBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, btnH));
         circuitAttrBtn.addActionListener(e -> circuitComponent.editCircuitAttributes());
         formBody.add(circuitAttrBtn);
     }
@@ -143,25 +159,27 @@ public final class ModernInspectorPanel extends JPanel {
                 elements.size() + " 个元件 · " + wires + " 条导线",
                 elements.size() + " components · " + wires + " wires"));
 
+        int btnH = ModernUI.scaled(34);
+        int gap = ModernUI.scaled(8);
         if (!elements.isEmpty()) {
             JButton groupBtn = new JButton(ModernUI.words("批量编辑属性…", "Edit Group Properties…"));
             groupBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-            groupBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+            groupBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, btnH));
             groupBtn.addActionListener(e -> circuitComponent.editSelectedGroup());
             formBody.add(groupBtn);
-            formBody.add(Box.createVerticalStrut(8));
+            formBody.add(Box.createVerticalStrut(gap));
         }
 
         JButton rotBtn = new JButton(Lang.get("menu_rotate") + " (R)");
         rotBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        rotBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        rotBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, btnH));
         rotBtn.addActionListener(e -> circuitComponent.getRotateAction().actionPerformed(null));
         formBody.add(rotBtn);
-        formBody.add(Box.createVerticalStrut(8));
+        formBody.add(Box.createVerticalStrut(gap));
 
         JButton delBtn = new JButton(Lang.get("menu_delete"));
         delBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        delBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        delBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, btnH));
         delBtn.addActionListener(e -> circuitComponent.deleteSelection());
         formBody.add(delBtn);
     }
@@ -193,29 +211,29 @@ public final class ModernInspectorPanel extends JPanel {
             }
         }
 
-        formBody.add(Box.createVerticalStrut(10));
+        formBody.add(Box.createVerticalStrut(ModernUI.scaled(10)));
         JButton allPropsBtn = new JButton(ModernUI.words("全部属性…", "All Properties…"));
         allPropsBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        allPropsBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        allPropsBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(34)));
         allPropsBtn.addActionListener(e -> circuitComponent.editElementAttributes(element));
         formBody.add(allPropsBtn);
     }
 
     private void addFieldRow(String labelText, JComponent editor) {
-        JPanel row = new JPanel(new BorderLayout(0, 4));
+        JPanel row = new JPanel(new BorderLayout(0, ModernUI.scaled(4)));
         row.setOpaque(false);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setBorder(new EmptyBorder(0, 0, 10, 0));
+        row.setBorder(new EmptyBorder(0, 0, ModernUI.scaled(10), 0));
 
         if (!(editor instanceof JCheckBox)) {
             JLabel lbl = new JLabel(labelText);
-            lbl.setFont(lbl.getFont().deriveFont(11.5f));
+            lbl.setFont(lbl.getFont().deriveFont(ModernUI.scaledFont(11.5f)));
             lbl.putClientProperty("modern.muted", true);
             lbl.setForeground(ModernUI.muted());
             row.add(lbl, BorderLayout.NORTH);
         }
         row.add(editor, BorderLayout.CENTER);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, editor instanceof JCheckBox ? 32 : 58));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(editor instanceof JCheckBox ? 32 : 60)));
         formBody.add(row);
     }
 
@@ -236,7 +254,8 @@ public final class ModernInspectorPanel extends JPanel {
 
         if (valClass == String.class) {
             JTextField tf = new JTextField(curVal != null ? curVal.toString() : "");
-            tf.setPreferredSize(new Dimension(180, 32));
+            tf.setPreferredSize(new Dimension(0, ModernUI.scaled(32)));
+            tf.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(32)));
             Runnable commit = () -> {
                 if (updating || circuitComponent.isLocked()) return;
                 String next = tf.getText();
@@ -274,7 +293,8 @@ public final class ModernInspectorPanel extends JPanel {
             int max = ki.getMax();
             val = Math.max(min, Math.min(max, val));
             JSpinner spinner = new JSpinner(new SpinnerNumberModel(val, min, max, 1));
-            spinner.setPreferredSize(new Dimension(180, 32));
+            spinner.setPreferredSize(new Dimension(0, ModernUI.scaled(32)));
+            spinner.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(32)));
             spinner.addChangeListener(e -> {
                 if (updating || circuitComponent.isLocked()) return;
                 int next = ((Number) spinner.getValue()).intValue();
@@ -318,5 +338,33 @@ public final class ModernInspectorPanel extends JPanel {
         }
 
         return null;
+    }
+
+    /** Tracks the JScrollPane viewport width so buttons and inputs never clip on the right. */
+    private static final class ScrollableBodyPanel extends JPanel implements Scrollable {
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return ModernUI.scaled(16);
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(ModernUI.scaled(48), visibleRect.height - ModernUI.scaled(16));
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
     }
 }

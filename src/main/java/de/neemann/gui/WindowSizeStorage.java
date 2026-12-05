@@ -52,10 +52,21 @@ public final class WindowSizeStorage {
         int width = prefs.getInt(WIDTH_KEY, 0);
         int height = prefs.getInt(HEIGHT_KEY, 0);
 
+        Dimension target;
         if (width < 100 || height < 80)
-            component.setSize(Screen.getInstance().scale(new Dimension(defWidth, defHeight)));
+            target = Screen.getInstance().scale(new Dimension(defWidth, defHeight));
         else
-            component.setSize(new Dimension(width, height));
+            target = new Dimension(width, height);
+
+        if (!GraphicsEnvironment.isHeadless()) {
+            Rectangle maxBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            if (maxBounds.width > 0 && maxBounds.height > 0) {
+                target = new Dimension(
+                        Math.min(target.width, maxBounds.width),
+                        Math.min(target.height, maxBounds.height));
+            }
+        }
+        component.setSize(target);
 
         component.addComponentListener(new ComponentAdapter() {
             @Override

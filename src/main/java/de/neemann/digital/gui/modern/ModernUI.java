@@ -169,20 +169,26 @@ public final class ModernUI {
         return Math.max(1, Math.round(px * uiScale()));
     }
 
+    public static float scaledFont(float pt) {
+        return Math.max(9f, pt * uiScale());
+    }
+
     /** Re-applies UI font and control scaling live after changing scale in Settings. */
     public static void applyUiScale() {
         applyPaletteDefaults();
-        UIManager.put("Button.minimumHeight", scaled(34));
-        UIManager.put("ToggleButton.minimumHeight", scaled(34));
-        UIManager.put("TextField.minimumHeight", scaled(34));
-        UIManager.put("FormattedTextField.minimumHeight", scaled(34));
-        UIManager.put("PasswordField.minimumHeight", scaled(34));
-        UIManager.put("ComboBox.minimumHeight", scaled(34));
-        UIManager.put("Spinner.minimumHeight", scaled(34));
-        UIManager.put("TabbedPane.tabHeight", scaled(34));
-        UIManager.put("Table.rowHeight", scaled(30));
-        UIManager.put("TableHeader.height", scaled(32));
-        UIManager.put("Tree.rowHeight", scaled(32));
+        // Keep UIDefaults at unscaled base values because FlatLaf's UIScale
+        // automatically scales them proportionally to defaultFont.
+        UIManager.put("Button.minimumHeight", 34);
+        UIManager.put("ToggleButton.minimumHeight", 34);
+        UIManager.put("TextField.minimumHeight", 34);
+        UIManager.put("FormattedTextField.minimumHeight", 34);
+        UIManager.put("PasswordField.minimumHeight", 34);
+        UIManager.put("ComboBox.minimumHeight", 34);
+        UIManager.put("Spinner.minimumHeight", 34);
+        UIManager.put("TabbedPane.tabHeight", 34);
+        UIManager.put("Table.rowHeight", 30);
+        UIManager.put("TableHeader.height", 32);
+        UIManager.put("Tree.rowHeight", 32);
         // Compensate for FlatLaf UIScale multiplying ScrollBar.width by font scale
         UIManager.put("ScrollBar.width", Math.max(6, Math.round(10f / Math.max(1.0f, uiScale()))));
         if (!GraphicsEnvironment.isHeadless()) {
@@ -375,12 +381,24 @@ public final class ModernUI {
             panel.setBackground(surface);
             if (panel.getBorder() instanceof TitledBorder titled)
                 titled.setTitleColor(muted);
-        } else if (component instanceof JLabel label
-                && Boolean.TRUE.equals(label.getClientProperty("modern.brand"))) {
-            label.setForeground(ink);
-        } else if (component instanceof JLabel label
-                && Boolean.TRUE.equals(label.getClientProperty("modern.muted"))) {
-            label.setForeground(muted);
+        } else if (component instanceof JLabel label) {
+            if (Boolean.TRUE.equals(label.getClientProperty("modern.brand"))) {
+                label.setForeground(ink);
+            } else if (Boolean.TRUE.equals(label.getClientProperty("modern.muted"))) {
+                label.setForeground(muted);
+            }
+            Object baseObj = label.getClientProperty("modern.fontBase");
+            if (baseObj instanceof Float basePt) {
+                label.setFont(label.getFont().deriveFont(label.getFont().getStyle(), scaledFont(basePt)));
+            }
+            if (Boolean.TRUE.equals(label.getClientProperty("modern.status"))) {
+                label.setBorder(new EmptyBorder(scaled(7), scaled(18), scaled(8), scaled(18)));
+                label.setPreferredSize(new Dimension(scaled(100), scaled(32)));
+            }
+        } else if (component instanceof JTextField tf
+                && Boolean.TRUE.equals(tf.getClientProperty("modern.sidebarSearch"))) {
+            tf.setPreferredSize(new Dimension(scaled(160), scaled(36)));
+            tf.putClientProperty("JTextField.leadingIcon", icon("search"));
         } else if (component instanceof JTree tree) {
             tree.repaint();
         } else if (component instanceof CircuitComponent canvas) {
@@ -555,15 +573,26 @@ public final class ModernUI {
     }
 
     public static Icon componentIcon(Icon source) {
+        return componentIcon(source, 30, 26);
+    }
+
+    public static Icon componentIcon(Icon source, int boxWidth, int boxHeight) {
         if (source == null) return null;
         return new Icon() {
-            public int getIconWidth() { return 30; }
-            public int getIconHeight() { return 26; }
+            public int getIconWidth() { return scaled(boxWidth); }
+            public int getIconHeight() { return scaled(boxHeight); }
             public void paintIcon(Component c, Graphics graphics, int x, int y) {
+                int srcW = source.getIconWidth();
+                int srcH = source.getIconHeight();
+                if (srcW <= 0 || srcH <= 0) return;
+                int w = scaled(boxWidth);
+                int h = scaled(boxHeight);
+                int maxW = Math.max(1, w - scaled(4));
+                int maxH = Math.max(1, h - scaled(2));
                 Graphics2D g = (Graphics2D) graphics.create();
-                double scale = Math.min(26.0 / source.getIconWidth(), 24.0 / source.getIconHeight());
-                g.translate(x + (30 - source.getIconWidth() * scale) / 2,
-                            y + (26 - source.getIconHeight() * scale) / 2);
+                double scale = Math.min((double) maxW / srcW, (double) maxH / srcH);
+                g.translate(x + (w - srcW * scale) / 2.0,
+                            y + (h - srcH * scale) / 2.0);
                 g.scale(scale, scale);
                 applyQualityRenderingHints(g);
                 source.paintIcon(c, g, 0, 0);
@@ -588,7 +617,8 @@ public final class ModernUI {
                 Graphics2D g = (Graphics2D) graphics.create();
                 applyQualityRenderingHints(g);
                 g.setFont(sizedFont);
-                g.setColor(c == null ? ink : (c.isEnabled() ? c.getForeground() : new Color(0xB8BABD)));
+                Color disabledColor = darkAppearance ? new Color(0x5A5A5E) : new Color(0xB8BABD);
+                g.setColor(c == null ? ink : (c.isEnabled() ? c.getForeground() : disabledColor));
                 FontMetrics fm = g.getFontMetrics();
                 g.drawString(glyph, x + (size - fm.stringWidth(glyph)) / 2, y + (size - fm.getHeight()) / 2 + fm.getAscent());
                 g.dispose();
@@ -600,7 +630,7 @@ public final class ModernUI {
         decorate(frame, bar, status, null, null);
     }
 
-    public static void decorate(JFrame frame, JToolBar bar, JLabel status, Action settingsAction, AbstractButton inspectorToggle) {
+    public static JComponent decorate(JFrame frame, JToolBar bar, JLabel status, Action settingsAction, AbstractButton inspectorToggle) {
         if (SystemInfo.isMacOS) {
             frame.getRootPane().putClientProperty("apple.awt.transparentTitleBar", false);
             frame.getRootPane().putClientProperty("apple.awt.windowTitleVisible", true);
@@ -626,18 +656,31 @@ public final class ModernUI {
         bar.setOpaque(true);
         bar.putClientProperty("modern.toolbar", true);
         bar.setBackground(toolbar);
-        bar.setBorder(new EmptyBorder(10, 12, 10, 12));
+        bar.setBorder(new EmptyBorder(10, 12, 10, 4));
         for (Component c : bar.getComponents()) styleToolbarChild(c);
         bar.addContainerListener(new ContainerAdapter() {
             @Override public void componentAdded(ContainerEvent e) { styleToolbarChild(e.getChild()); }
         });
         JLabel brand = new JLabel("Digital");
-        brand.setFont(brand.getFont().deriveFont(Font.BOLD, 16f));
+        brand.setFont(brand.getFont().deriveFont(Font.BOLD, scaledFont(16f)));
         brand.putClientProperty("modern.brand", true);
+        brand.putClientProperty("modern.fontBase", 16f);
         brand.setForeground(ink);
         brand.setBorder(new EmptyBorder(0, 8, 0, 22));
         bar.add(brand, 1);
-        bar.add(Box.createHorizontalGlue());
+
+        // Pin utility actions (Touch, Inspector, Settings) in a dedicated right
+        // toolbar so they are never pushed off-screen by narrow windows or history items.
+        JToolBar trailingBar = new JToolBar();
+        trailingBar.setFloatable(false);
+        trailingBar.setOpaque(true);
+        trailingBar.putClientProperty("modern.toolbar", true);
+        trailingBar.setBackground(toolbar);
+        trailingBar.setBorder(new EmptyBorder(10, 4, 10, 12));
+        trailingBar.addContainerListener(new ContainerAdapter() {
+            @Override public void componentAdded(ContainerEvent e) { styleToolbarChild(e.getChild()); }
+        });
+
         JToggleButton touchBtn = new JToggleButton(icon("hand"), isTouchMode());
         String touchTip = words("触控模式（大热区 · 长按右键 · 悬浮按钮）", "Touch Mode (Larger targets · Long-press menu · Floating bar)");
         touchBtn.setToolTipText(touchTip);
@@ -646,12 +689,15 @@ public final class ModernUI {
         addTouchModeListener(() -> {
             if (touchBtn.isSelected() != isTouchMode()) touchBtn.setSelected(isTouchMode());
             for (Component c : bar.getComponents()) styleToolbarChild(c);
+            for (Component c : trailingBar.getComponents()) styleToolbarChild(c);
             bar.revalidate();
             bar.repaint();
+            trailingBar.revalidate();
+            trailingBar.repaint();
         });
-        bar.add(touchBtn);
+        trailingBar.add(touchBtn);
         if (inspectorToggle != null) {
-            bar.add(inspectorToggle);
+            trailingBar.add(inspectorToggle);
         }
         if (settingsAction != null) {
             JButton settingsBtn = new JButton(icon("settings"));
@@ -661,14 +707,25 @@ public final class ModernUI {
             settingsBtn.setToolTipText(tip);
             settingsBtn.getAccessibleContext().setAccessibleName(tip);
             settingsBtn.addActionListener(settingsAction);
-            bar.add(settingsBtn);
+            trailingBar.add(settingsBtn);
         }
-        status.setBorder(new EmptyBorder(7, 18, 8, 18));
-        status.setFont(status.getFont().deriveFont(11f));
+
+        JPanel toolbarContainer = new JPanel(new BorderLayout());
+        toolbarContainer.putClientProperty("modern.toolbarPanel", true);
+        toolbarContainer.setOpaque(true);
+        toolbarContainer.setBackground(toolbar);
+        toolbarContainer.add(bar, BorderLayout.CENTER);
+        toolbarContainer.add(trailingBar, BorderLayout.EAST);
+
+        status.setBorder(new EmptyBorder(scaled(7), scaled(18), scaled(8), scaled(18)));
+        status.setFont(status.getFont().deriveFont(scaledFont(11f)));
         status.putClientProperty("modern.muted", true);
+        status.putClientProperty("modern.status", true);
+        status.putClientProperty("modern.fontBase", 11f);
         status.setForeground(muted);
-        status.setPreferredSize(new Dimension(100, 32));
+        status.setPreferredSize(new Dimension(scaled(100), scaled(32)));
         status.setText(words("就绪   ·   选择组件开始搭建电路", "Ready   ·   Choose a component to start building"));
+        return toolbarContainer;
     }
 
     /**
@@ -782,6 +839,16 @@ public final class ModernUI {
         }
     }
 
+    /** Styles a transparent icon/mini button with the shared MotionButtonUI hover/press pill feedback. */
+    public static void styleGhostButton(AbstractButton b) {
+        b.putClientProperty("modern.ghost", true);
+        b.setUI(new MotionButtonUI());
+        b.setOpaque(false);
+        b.setContentAreaFilled(false);
+        b.setRolloverEnabled(true);
+        b.setFocusPainted(false);
+    }
+
     public static void decorateSidebar(JPanel panel, JPanel field, JTextField search, JButton clear, JTree tree) {
         panel.setMinimumSize(new Dimension(0, 0));
         panel.setPreferredSize(new Dimension(scaled(252), 500));
@@ -796,10 +863,11 @@ public final class ModernUI {
         panel.setBackground(sidebarBackground);
         field.setOpaque(false);
         search.setBorder(UIManager.getBorder("TextField.border"));
+        search.putClientProperty("modern.sidebarSearch", true);
         search.putClientProperty("JTextField.placeholderText", words("搜索组件… (" + shortcutHint("K") + ")", "Search components… (" + shortcutHint("K") + ")"));
         search.putClientProperty("JTextField.leadingIcon", icon("search"));
         search.getAccessibleContext().setAccessibleName(words("搜索组件", "Search components"));
-        search.setPreferredSize(new Dimension(160, 36));
+        search.setPreferredSize(new Dimension(scaled(160), scaled(36)));
         clear.setText(null);
         clear.setIcon(icon("x"));
         clear.setToolTipText(words("清除搜索", "Clear search"));
@@ -811,7 +879,8 @@ public final class ModernUI {
         heading.setOpaque(false);
         JLabel title = new JLabel(words("组件库", "Components"));
         title.putClientProperty("modern.brand", true);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 14f));
+        title.putClientProperty("modern.fontBase", 14f);
+        title.setFont(title.getFont().deriveFont(Font.BOLD, scaledFont(14f)));
         title.setForeground(ink);
         heading.add(title, BorderLayout.NORTH);
         heading.add(field, BorderLayout.CENTER);
@@ -835,8 +904,9 @@ public final class ModernUI {
         scroll.getViewport().setOpaque(!nativeVibrancy);
         scroll.getViewport().setBackground(sidebarBackground);
         JLabel hint = new JLabel(words("单击或拖拽组件到画布放置", "Click or drag a component to place"));
-        hint.setFont(hint.getFont().deriveFont(11f));
+        hint.setFont(hint.getFont().deriveFont(scaledFont(11f)));
         hint.putClientProperty("modern.muted", true);
+        hint.putClientProperty("modern.fontBase", 11f);
         hint.setForeground(muted);
         hint.setBorder(new EmptyBorder(14, 2, 0, 0));
         panel.add(hint, BorderLayout.SOUTH);
@@ -883,6 +953,65 @@ public final class ModernUI {
             }
         });
         split.putClientProperty("modern.animation", timer);
+        timer.start();
+    }
+
+    /** Smoothly slides the right-hand inspector panel in or out with the same easing as the sidebar. */
+    public static void setInspectorVisible(JSplitPane split, boolean visible) {
+        Timer old = (Timer) split.getClientProperty("modern.inspectorAnimation");
+        if (old != null) old.stop();
+
+        int totalW = split.getWidth();
+        if (visible) {
+            split.getRightComponent().setVisible(true);
+            split.setDividerSize(1);
+        }
+
+        int currentLoc = split.getDividerLocation();
+        int from;
+        if (visible) {
+            from = (currentLoc > 0 && currentLoc < totalW) ? currentLoc : totalW;
+        } else {
+            from = (currentLoc > 0 && currentLoc < totalW) ? currentLoc : Math.max(0, totalW - scaled(260));
+            int openW = totalW - from;
+            if (openW > 20) split.putClientProperty("modern.inspectorWidth", openW);
+        }
+
+        Object saved = split.getClientProperty("modern.inspectorWidth");
+        int desired = saved instanceof Integer ? Math.max((Integer) saved, scaled(260)) : scaled(260);
+        int clampedWidth = Math.min(desired, Math.max(180, totalW - 160));
+        int to = visible ? Math.max(160, totalW - clampedWidth) : totalW;
+
+        if (REDUCE_MOTION || !split.isShowing() || totalW <= 0) {
+            split.setDividerLocation(to);
+            if (!visible) {
+                split.getRightComponent().setVisible(false);
+                split.setDividerSize(0);
+            }
+            split.revalidate();
+            split.repaint();
+            return;
+        }
+        final long start = System.nanoTime();
+        final int fromFinal = from;
+        final int toFinal = to;
+        Timer timer = new Timer(1000 / 60, null);
+        timer.addActionListener(e -> {
+            double t = Math.min(1, (System.nanoTime() - start) / 220_000_000.0);
+            double ease = 1 - Math.pow(1 - t, 3);
+            split.setDividerLocation((int) Math.round(fromFinal + (toFinal - fromFinal) * ease));
+            if (t >= 1 || !split.isDisplayable()) {
+                timer.stop();
+                if (!visible) {
+                    split.getRightComponent().setVisible(false);
+                    split.setDividerSize(0);
+                }
+                split.putClientProperty("modern.inspectorAnimation", null);
+                split.revalidate();
+                split.repaint();
+            }
+        });
+        split.putClientProperty("modern.inspectorAnimation", timer);
         timer.start();
     }
 
@@ -935,18 +1064,30 @@ public final class ModernUI {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int inset = b.getModel().isPressed() ? 2 : 1;
             boolean primary = Boolean.TRUE.equals(b.getClientProperty("modern.primary"));
+            boolean ghost = Boolean.TRUE.equals(b.getClientProperty("modern.ghost"));
+            int arc = Math.min(12, Math.max(6, Math.min(c.getWidth(), c.getHeight()) - inset * 2));
             if (primary) {
                 Color fill = primaryBackground();
                 if (b.isEnabled() && amount > 0) fill = blend(fill, darkAppearance ? Color.WHITE : new Color(0x4A4C50), amount * .12f);
                 g.setColor(b.isEnabled() ? fill : disabledPrimaryBackground());
+                g.fillRoundRect(inset, inset, c.getWidth() - inset * 2, c.getHeight() - inset * 2, arc, arc);
             } else {
                 Color overlay = darkAppearance ? Color.WHITE : new Color(34, 36, 40);
-                int baseAlpha = darkAppearance ? 22 : 18;
-                int alpha = b.isSelected() ? Math.max(baseAlpha, 36)
-                        : baseAlpha + (int) (amount * (b.getModel().isPressed() ? 28 : 16));
-                g.setColor(new Color(overlay.getRed(), overlay.getGreen(), overlay.getBlue(), alpha));
+                int baseAlpha = ghost ? 0 : (darkAppearance ? 22 : 18);
+                int hoverGain = ghost ? (b.getModel().isPressed() ? 38 : 24) : (b.getModel().isPressed() ? 28 : 16);
+                int alpha;
+                if (!b.isEnabled()) {
+                    alpha = ghost ? 0 : (baseAlpha / 2);
+                } else if (b.isSelected()) {
+                    alpha = Math.max(baseAlpha, 36);
+                } else {
+                    alpha = baseAlpha + (int) (amount * hoverGain);
+                }
+                if (alpha > 0) {
+                    g.setColor(new Color(overlay.getRed(), overlay.getGreen(), overlay.getBlue(), alpha));
+                    g.fillRoundRect(inset, inset, c.getWidth() - inset * 2, c.getHeight() - inset * 2, arc, arc);
+                }
             }
-            g.fillRoundRect(inset, inset, c.getWidth() - inset * 2, c.getHeight() - inset * 2, 12, 12);
             if (b.hasFocus()) {
                 g.setColor(new Color(0x4285E8));
                 g.setStroke(new BasicStroke(2));

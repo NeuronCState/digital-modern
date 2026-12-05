@@ -19,13 +19,15 @@ import java.awt.event.KeyEvent;
  */
 public final class TouchOverlayBar extends JPanel {
     private final CircuitComponent circuitComponent;
+    private final JButton rotateButton;
     private final JButton deleteButton;
+    private final JComponent divider;
 
     public TouchOverlayBar(CircuitComponent circuitComponent) {
         this.circuitComponent = circuitComponent;
-        setLayout(new FlowLayout(FlowLayout.CENTER, 4, 4));
+        setLayout(new FlowLayout(FlowLayout.CENTER, ModernUI.scaled(4), ModernUI.scaled(4)));
         setOpaque(false);
-        setBorder(new EmptyBorder(4, 6, 4, 6));
+        setBorder(new EmptyBorder(ModernUI.scaled(4), ModernUI.scaled(6), ModernUI.scaled(4), ModernUI.scaled(6)));
 
         add(makeButton("zoom-out", ModernUI.words("缩小", "Zoom Out"),
                 e -> circuitComponent.scaleCircuit(0.85)));
@@ -33,20 +35,15 @@ public final class TouchOverlayBar extends JPanel {
                 e -> circuitComponent.scaleCircuit(1.0 / 0.85)));
         add(makeButton("maximize-2", ModernUI.words("适应画布", "Fit to Window"),
                 e -> circuitComponent.fitCircuit()));
-        add(makeDivider());
-        add(makeButton("rotate-cw", ModernUI.words("旋转 (R)", "Rotate (R)"), e -> {
+        divider = makeDivider();
+        add(divider);
+        rotateButton = makeButton("rotate-cw", ModernUI.words("旋转 (R)", "Rotate (R)"), e -> {
             Action a = circuitComponent.getRotateAction();
             if (a != null && a.isEnabled()) {
                 a.actionPerformed(new ActionEvent(circuitComponent, ActionEvent.ACTION_PERFORMED, "touchRotate"));
-            } else {
-                circuitComponent.dispatchEvent(new KeyEvent(
-                        circuitComponent, KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
-                        0, KeyEvent.VK_R, 'r'));
-                circuitComponent.dispatchEvent(new KeyEvent(
-                        circuitComponent, KeyEvent.KEY_TYPED, System.currentTimeMillis(),
-                        0, KeyEvent.VK_UNDEFINED, 'r'));
             }
-        }));
+        });
+        add(rotateButton);
         deleteButton = makeButton("trash-2", ModernUI.words("删除", "Delete"), e -> {
             Action a = circuitComponent.getDeleteAction();
             if (a != null && a.isEnabled()) {
@@ -65,12 +62,27 @@ public final class TouchOverlayBar extends JPanel {
             }
         }));
 
-        updateDeleteState();
-        circuitComponent.addSelectionListener(this::updateDeleteState);
+        updateActionStates();
+        circuitComponent.addSelectionListener(this::updateActionStates);
+        Action delAction = circuitComponent.getDeleteAction();
+        if (delAction != null) {
+            delAction.addPropertyChangeListener(evt -> {
+                if ("enabled".equals(evt.getPropertyName())) updateActionStates();
+            });
+        }
+        Action rotAction = circuitComponent.getRotateAction();
+        if (rotAction != null) {
+            rotAction.addPropertyChangeListener(evt -> {
+                if ("enabled".equals(evt.getPropertyName())) updateActionStates();
+            });
+        }
 
         setVisible(ModernUI.isTouchMode());
         ModernUI.addTouchModeListener(() -> {
+            applyScale();
             setVisible(ModernUI.isTouchMode());
+            revalidate();
+            repaint();
             Container p = getParent();
             if (p != null) {
                 p.revalidate();
@@ -79,30 +91,58 @@ public final class TouchOverlayBar extends JPanel {
         });
     }
 
+    private void applyScale() {
+        setLayout(new FlowLayout(FlowLayout.CENTER, ModernUI.scaled(4), ModernUI.scaled(4)));
+        setBorder(new EmptyBorder(ModernUI.scaled(4), ModernUI.scaled(6), ModernUI.scaled(4), ModernUI.scaled(6)));
+        Dimension btnSize = new Dimension(ModernUI.scaled(42), ModernUI.scaled(40));
+        EmptyBorder btnBorder = new EmptyBorder(ModernUI.scaled(8), ModernUI.scaled(9), ModernUI.scaled(8), ModernUI.scaled(9));
+        for (Component c : getComponents()) {
+            if (c instanceof JButton b) {
+                Object iconName = b.getClientProperty("modern.iconName");
+                if (iconName instanceof String name) {
+                    b.setIcon(ModernUI.icon(name));
+                }
+                b.setForeground(ModernUI.ink());
+                b.setPreferredSize(btnSize);
+                b.setMinimumSize(btnSize);
+                b.setBorder(btnBorder);
+            }
+        }
+        divider.setPreferredSize(new Dimension(ModernUI.scaled(7), ModernUI.scaled(36)));
+    }
+
     /**
-     * The delete button only works with a selection. Without this the button
-     * stays enabled and silently does nothing when nothing is selected, which
-     * is confusing on a touch screen where there is no keyboard to press.
+     * Syncs Delete and Rotate enabled states with the canvas selection and
+     * active action states so touch controls dim cleanly when unavailable.
      */
-    private void updateDeleteState() {
-        Action a = circuitComponent.getDeleteAction();
-        boolean enabled = a != null && a.isEnabled() && circuitComponent.hasSelection();
-        deleteButton.setEnabled(enabled);
-        deleteButton.setToolTipText(enabled
+    private void updateActionStates() {
+        Action del = circuitComponent.getDeleteAction();
+        boolean canDelete = del != null && del.isEnabled() && circuitComponent.hasSelection();
+        deleteButton.setEnabled(canDelete);
+        deleteButton.setToolTipText(canDelete
                 ? ModernUI.words("删除", "Delete")
                 : ModernUI.words("删除（请先选中元素）", "Delete (select an element first)"));
+
+        Action rot = circuitComponent.getRotateAction();
+        boolean canRotate = rot != null && rot.isEnabled();
+        rotateButton.setEnabled(canRotate);
+        rotateButton.setToolTipText(canRotate
+                ? ModernUI.words("旋转 (R)", "Rotate (R)")
+                : ModernUI.words("旋转（请先选中或放置元件）", "Rotate (select or place a component first)"));
     }
 
     private static JButton makeButton(String iconName, String tooltip, java.awt.event.ActionListener listener) {
         JButton b = new JButton(ModernUI.icon(iconName));
+        b.putClientProperty("modern.iconName", iconName);
         b.setToolTipText(tooltip);
         b.getAccessibleContext().setAccessibleName(tooltip);
         b.setFocusable(false);
-        b.setPreferredSize(new Dimension(42, 40));
-        b.setMinimumSize(new Dimension(42, 40));
-        b.setBorder(new EmptyBorder(8, 9, 8, 9));
-        b.setContentAreaFilled(false);
-        b.setOpaque(false);
+        b.setForeground(ModernUI.ink());
+        ModernUI.styleGhostButton(b);
+        Dimension btnSize = new Dimension(ModernUI.scaled(42), ModernUI.scaled(40));
+        b.setPreferredSize(btnSize);
+        b.setMinimumSize(btnSize);
+        b.setBorder(new EmptyBorder(ModernUI.scaled(8), ModernUI.scaled(9), ModernUI.scaled(8), ModernUI.scaled(9)));
         b.addActionListener(listener);
         return b;
     }
@@ -112,7 +152,8 @@ public final class TouchOverlayBar extends JPanel {
             @Override
             protected void paintComponent(Graphics g) {
                 g.setColor(ModernUI.borderColor());
-                g.fillRect(getWidth() / 2, 6, 1, Math.max(0, getHeight() - 12));
+                int pad = ModernUI.scaled(6);
+                g.fillRect(getWidth() / 2, pad, 1, Math.max(0, getHeight() - pad * 2));
             }
 
             @Override
@@ -120,7 +161,7 @@ public final class TouchOverlayBar extends JPanel {
                 return false; // purely decorative, must not swallow clicks
             }
         };
-        sep.setPreferredSize(new Dimension(7, 36));
+        sep.setPreferredSize(new Dimension(ModernUI.scaled(7), ModernUI.scaled(36)));
         sep.setOpaque(false);
         return sep;
     }

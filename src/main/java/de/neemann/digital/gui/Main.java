@@ -321,15 +321,15 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         circuitComponent.addSelectionListener(() -> {
             if (inspectorPanel != null) inspectorPanel.refresh();
         });
-        inspectorToggleButton = new JToggleButton(de.neemann.digital.gui.modern.ModernUI.icon("panel-right"), false);
+        inspectorToggleButton = new JToggleButton(de.neemann.digital.gui.modern.ModernUI.icon("panel-right"), true);
         inspectorToggleButton.setToolTipText(de.neemann.digital.gui.modern.ModernUI.words(
                 "属性检查器 (" + de.neemann.digital.gui.modern.ModernUI.shortcutHint("I") + ")",
                 "Inspector (" + de.neemann.digital.gui.modern.ModernUI.shortcutHint("I") + ")"));
         inspectorToggleButton.getAccessibleContext().setAccessibleName(de.neemann.digital.gui.modern.ModernUI.words("属性检查器", "Inspector"));
         inspectorToggleButton.addActionListener(e -> setInspectorVisible(inspectorToggleButton.isSelected()));
 
-        de.neemann.digital.gui.modern.ModernUI.decorate(this, toolBar, statusLabel, editSettingsAction, inspectorToggleButton);
-        getContentPane().add(toolBar, BorderLayout.NORTH);
+        JComponent topBar = de.neemann.digital.gui.modern.ModernUI.decorate(this, toolBar, statusLabel, editSettingsAction, inspectorToggleButton);
+        getContentPane().add(topBar, BorderLayout.NORTH);
 
         installModernShortcutsAndDropTarget();
         startAutoSaveTimer();
@@ -346,8 +346,20 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         enableClockShortcut();
 
         new WindowSizeStorage(builder.mainFrame ? "main" : "sub").restore(this);
-        setMinimumSize(new Dimension(960, 620));
-        if (getWidth() < 1100) setSize(1240, 800);
+        if (!GraphicsEnvironment.isHeadless()) {
+            Rectangle maxBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            int minW = Math.min(960, Math.max(640, maxBounds.width - 40));
+            int minH = Math.min(620, Math.max(480, maxBounds.height - 40));
+            setMinimumSize(new Dimension(minW, minH));
+            if (getWidth() < 1100) {
+                setSize(Math.min(1240, maxBounds.width), Math.min(800, maxBounds.height));
+            } else if (getWidth() > maxBounds.width || getHeight() > maxBounds.height) {
+                setSize(Math.min(getWidth(), maxBounds.width), Math.min(getHeight(), maxBounds.height));
+            }
+        } else {
+            setMinimumSize(new Dimension(960, 620));
+            if (getWidth() < 1100) setSize(1240, 800);
+        }
 
         if (builder.parent != null) {
             Point p = builder.parent.getLocation();
@@ -480,8 +492,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 rightInspectorSplit.setOpaque(false);
                 rightInspectorSplit.setDividerSize(1);
                 rightInspectorSplit.setResizeWeight(1.0);
-                inspectorPanel.setVisible(false);
-                rightInspectorSplit.setDividerSize(0);
+                inspectorPanel.setVisible(true);
+                inspectorPanel.refresh();
 
                 modernSplit.setRightComponent(rightInspectorSplit);
                 modernSplit.setContinuousLayout(true);
@@ -494,6 +506,15 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
                 componentOnPane = modernSplit;
                 getContentPane().add(componentOnPane, BorderLayout.CENTER);
                 revalidate();
+                SwingUtilities.invokeLater(() -> {
+                    if (rightInspectorSplit != null && inspectorPanel != null && inspectorPanel.isVisible()) {
+                        int w = rightInspectorSplit.getWidth();
+                        int inspW = de.neemann.digital.gui.modern.ModernUI.scaled(260);
+                        if (w > inspW + 160) {
+                            rightInspectorSplit.setDividerLocation(w - inspW);
+                        }
+                    }
+                });
             }
             de.neemann.digital.gui.modern.ModernUI.setSidebarVisible(modernSplit, treeCheckBox.isSelected());
         });
@@ -2056,18 +2077,10 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         if (inspectorPanel == null || rightInspectorSplit == null) return;
         if (inspectorToggleButton != null && inspectorToggleButton.isSelected() != visible)
             inspectorToggleButton.setSelected(visible);
-        inspectorPanel.setVisible(visible);
         if (visible) {
             inspectorPanel.refresh();
-            rightInspectorSplit.setDividerSize(1);
-            int w = rightInspectorSplit.getWidth();
-            int inspW = de.neemann.digital.gui.modern.ModernUI.scaled(260);
-            if (w > inspW + 160) rightInspectorSplit.setDividerLocation(w - inspW);
-        } else {
-            rightInspectorSplit.setDividerSize(0);
         }
-        rightInspectorSplit.revalidate();
-        rightInspectorSplit.repaint();
+        de.neemann.digital.gui.modern.ModernUI.setInspectorVisible(rightInspectorSplit, visible);
     }
 
     private void installModernShortcutsAndDropTarget() {

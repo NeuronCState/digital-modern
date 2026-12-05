@@ -32,24 +32,25 @@ public final class InlineFindBar extends JPanel {
     private int currentIndex = -1;
 
     public InlineFindBar(CircuitComponent circuitComponent) {
-        super(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        super(new FlowLayout(FlowLayout.LEFT, ModernUI.scaled(6), ModernUI.scaled(4)));
         this.circuitComponent = circuitComponent;
         setOpaque(false);
         setVisible(false);
-        setBorder(new EmptyBorder(4, 8, 4, 6));
+        setBorder(new EmptyBorder(ModernUI.scaled(4), ModernUI.scaled(8), ModernUI.scaled(4), ModernUI.scaled(6)));
 
         searchField = new JTextField(16);
         searchField.putClientProperty("JTextField.placeholderText",
                 ModernUI.words("查找元件…", "Find component…"));
-        searchField.putClientProperty("JTextField.leadingIcon", ModernUI.icon("search", 16));
+        searchField.putClientProperty("JTextField.leadingIcon", ModernUI.icon("search", ModernUI.scaled(16)));
         searchField.putClientProperty("JTextField.showClearButton", true);
-        searchField.setPreferredSize(new Dimension(190, 30));
+        searchField.setPreferredSize(new Dimension(ModernUI.scaled(190), ModernUI.scaled(30)));
 
         countLabel = new JLabel("");
-        countLabel.setFont(countLabel.getFont().deriveFont(11f));
+        countLabel.setFont(countLabel.getFont().deriveFont(ModernUI.scaledFont(11f)));
         countLabel.putClientProperty("modern.muted", true);
+        countLabel.putClientProperty("modern.fontBase", 11f);
         countLabel.setForeground(ModernUI.muted());
-        countLabel.setPreferredSize(new Dimension(46, 26));
+        countLabel.setPreferredSize(new Dimension(ModernUI.scaled(46), ModernUI.scaled(26)));
         countLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
         prevButton = makeMiniButton("chevron-up", ModernUI.words("上一个 (Shift+Enter)", "Previous (Shift+Enter)"));
@@ -84,14 +85,36 @@ public final class InlineFindBar extends JPanel {
         add(prevButton);
         add(nextButton);
         add(closeButton);
+
+        ModernUI.addTouchModeListener(() -> {
+            setLayout(new FlowLayout(FlowLayout.LEFT, ModernUI.scaled(6), ModernUI.scaled(4)));
+            setBorder(new EmptyBorder(ModernUI.scaled(4), ModernUI.scaled(8), ModernUI.scaled(4), ModernUI.scaled(6)));
+            searchField.putClientProperty("JTextField.leadingIcon", ModernUI.icon("search", ModernUI.scaled(16)));
+            searchField.setPreferredSize(new Dimension(ModernUI.scaled(190), ModernUI.scaled(30)));
+            countLabel.setFont(countLabel.getFont().deriveFont(ModernUI.scaledFont(11f)));
+            countLabel.setPreferredSize(new Dimension(ModernUI.scaled(46), ModernUI.scaled(26)));
+            Dimension btnSize = new Dimension(ModernUI.scaled(28), ModernUI.scaled(28));
+            for (Component c : getComponents()) {
+                if (c instanceof JButton b) {
+                    Object iconName = b.getClientProperty("modern.iconName");
+                    if (iconName instanceof String name) {
+                        b.setIcon(ModernUI.icon(name, ModernUI.scaled(16)));
+                    }
+                    b.setPreferredSize(btnSize);
+                }
+            }
+            revalidate();
+            repaint();
+        });
     }
 
     private static JButton makeMiniButton(String iconName, String tip) {
-        JButton b = new JButton(ModernUI.icon(iconName, 16));
+        JButton b = new JButton(ModernUI.icon(iconName, ModernUI.scaled(16)));
+        b.putClientProperty("modern.iconName", iconName);
         b.setToolTipText(tip);
         b.setFocusable(false);
-        b.setMargin(new Insets(3, 5, 3, 5));
-        b.setPreferredSize(new Dimension(28, 28));
+        b.setMargin(new Insets(ModernUI.scaled(3), ModernUI.scaled(5), ModernUI.scaled(3), ModernUI.scaled(5)));
+        b.setPreferredSize(new Dimension(ModernUI.scaled(28), ModernUI.scaled(28)));
         return b;
     }
 

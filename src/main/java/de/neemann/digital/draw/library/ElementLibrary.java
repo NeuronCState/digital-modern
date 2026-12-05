@@ -63,20 +63,39 @@ public class ElementLibrary implements Iterable<ElementLibrary.ElementContainer>
      * @return the additional library path
      */
     public static File getLibPath() {
-        String path;
+        File location;
         try {
-            path = ElementLibrary.class.getProtectionDomain().getCodeSource().getLocation().toURI().getPath().replace('\\', '/');
-        } catch (URISyntaxException e) {
+            location = new File(ElementLibrary.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (URISyntaxException | IllegalArgumentException e) {
             return new File("noLibFound");
         }
-        if (path.endsWith("/target/classes/"))
-            return toCanonical(new File(path.substring(0, path.length() - 16) + "/src/main/dig/lib"));
+        String path = location.getPath().replace('\\', '/');
+        if (path.endsWith("/target/classes") || path.endsWith("/target/classes/"))
+            return toCanonical(new File(location.getParentFile().getParentFile(), "src/main/dig/lib"));
+        if (path.endsWith("/.build/classes") || path.endsWith("/.build/classes/"))
+            return toCanonical(new File(location.getParentFile().getParentFile(), "src/main/dig/lib"));
         if (path.endsWith("/target/Digital.jar"))
-            return new File(path.substring(0, path.length() - 19) + "/src/main/dig/lib");
-        if (path.endsWith("Digital.jar"))
-            return new File(path.substring(0, path.length() - 12) + "/lib");
+            return toCanonical(new File(location.getParentFile().getParentFile(), "src/main/dig/lib"));
+        if (location.isFile() && path.endsWith(".jar")) {
+            File siblingLib = new File(location.getParentFile(), "lib");
+            if (siblingLib.isDirectory())
+                return toCanonical(siblingLib);
+            if (location.getParentFile() != null && location.getParentFile().getParentFile() != null) {
+                File parentLib = new File(location.getParentFile().getParentFile(), "lib");
+                if (parentLib.isDirectory())
+                    return toCanonical(parentLib);
+            }
+            return toCanonical(siblingLib);
+        }
 
         return new File("noLibFound");
+    }
+
+    private static boolean isReadableLibDir(File dir) {
+        if (dir == null || dir.getPath().isEmpty() || !dir.isDirectory() || !dir.canRead())
+            return false;
+        File[] entries = dir.listFiles();
+        return entries != null && entries.length > 0;
     }
 
     private static File toCanonical(File file) {
@@ -250,12 +269,12 @@ public class ElementLibrary implements Iterable<ElementLibrary.ElementContainer>
         custom = new ElementLibraryFolder(root, Lang.get("menu_custom"));
 
         File libPath = Settings.getInstance().get(Keys.SETTINGS_LIBRARY_PATH);
-        if (libPath == null || libPath.getPath().isEmpty() || !libPath.isDirectory()) {
+        if (!isReadableLibDir(libPath)) {
             File bundledLib = getLibPath();
-            if (bundledLib != null && bundledLib.isDirectory())
+            if (isReadableLibDir(bundledLib))
                 libPath = bundledLib;
         }
-        if (libPath != null && libPath.isDirectory())
+        if (isReadableLibDir(libPath))
             new ElementLibraryFolder(root, Lang.get("menu_library")).scanFolder(libPath, true);
 
         populateNodeMap();
@@ -597,7 +616,10 @@ public class ElementLibrary implements Iterable<ElementLibrary.ElementContainer>
             try {
                 circuit = Circuit.loadCircuit(file, shapeFactory);
             } catch (FileNotFoundException e) {
-                throw new IOException(Lang.get("err_couldNotFindIncludedFile_N0", file));
+                if (file.exists()) {
+                    throw new IOException(Lang.get("msg_errorImportingModel_N0", file) + ": " + e.getMessage(), e);
+                }
+                throw new IOException(Lang.get("err_couldNotFindIncludedFile_N0", file), e);
             }
 
             ElementTypeDescriptionCustom description = createCustomDescription(file, circuit, this);
