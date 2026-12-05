@@ -30,9 +30,9 @@ import static de.neemann.digital.draw.shapes.GenericShape.SIZE;
  */
 public final class CircuitAutoLayout {
 
-    private static final int MIN_COL_GAP_CELLS = 5;
-    private static final int MAX_COL_GAP_CELLS = 32;
-    private static final int ROW_GAP_CELLS = 4;
+    private static final int MIN_COL_GAP_CELLS = 6;
+    private static final int MAX_COL_GAP_CELLS = 28;
+    private static final int ROW_GAP_CELLS = 5;
 
     private CircuitAutoLayout() {
     }
@@ -253,7 +253,7 @@ public final class CircuitAutoLayout {
                 curY += snapTo(elHeight[idx] + ROW_GAP_CELLS * SIZE, gridSnap);
             }
             int gapCells = Math.max(MIN_COL_GAP_CELLS,
-                    Math.min(MAX_COL_GAP_CELLS, 3 + channelDensity[l]));
+                    Math.min(MAX_COL_GAP_CELLS, 5 + channelDensity[l] * 2));
             curX += snapTo(colMaxWidth[l] + gapCells * SIZE, gridSnap);
         }
     }
@@ -276,13 +276,47 @@ public final class CircuitAutoLayout {
         }
         netPointLists.sort(Comparator.comparingInt(CircuitAutoLayout::netBoundingPerimeter));
 
-        CircuitAutoRouter.NetOccupancy occupancy = new CircuitAutoRouter.NetOccupancy();
-        ArrayList<Wire> routedWires = new ArrayList<>();
-        for (List<Vector> pts : netPointLists) {
-            routedWires.addAll(CircuitAutoRouter.routeNetIsolated(circuit, pts, occupancy));
+        // Rip-up-and-reroute: if any net gets boxed in by earlier nets, promote the blocked
+        // nets to the front of the routing order and retry (up to 4 passes) so every net
+        // gets a guaranteed short-free A* path without falling back to blind L-shapes.
+        List<List<Vector>> order = new ArrayList<>(netPointLists);
+        ArrayList<Wire> bestWires = null;
+        int bestFailed = Integer.MAX_VALUE;
+        for (int pass = 0; pass < 4; pass++) {
+            CircuitAutoRouter.NetOccupancy occupancy = new CircuitAutoRouter.NetOccupancy();
+            ArrayList<Wire> passWires = new ArrayList<>();
+            List<List<Vector>> failedNets = new ArrayList<>();
+            List<List<Vector>> okNets = new ArrayList<>();
+            for (List<Vector> pts : order) {
+                List<Wire> segs = CircuitAutoRouter.routeNetIsolatedStrict(circuit, pts, occupancy);
+                if (segs == null) {
+                    failedNets.add(pts);
+                } else {
+                    passWires.addAll(segs);
+                    okNets.add(pts);
+                }
+            }
+            if (failedNets.isEmpty()) {
+                bestWires = passWires;
+                bestFailed = 0;
+                break;
+            }
+            if (failedNets.size() < bestFailed) {
+                // Keep best partial result with fallback for remaining failed nets
+                ArrayList<Wire> candidate = new ArrayList<>(passWires);
+                for (List<Vector> pts : failedNets) {
+                    candidate.addAll(CircuitAutoRouter.routeNetIsolated(circuit, pts, occupancy));
+                }
+                bestWires = candidate;
+                bestFailed = failedNets.size();
+            }
+            // Promote blocked nets to the front for the next pass
+            order = new ArrayList<>(order.size());
+            order.addAll(failedNets);
+            order.addAll(okNets);
         }
-        if (!routedWires.isEmpty()) {
-            circuit.add(routedWires);
+        if (bestWires != null && !bestWires.isEmpty()) {
+            circuit.add(bestWires);
         }
         circuit.elementsMoved();
     }

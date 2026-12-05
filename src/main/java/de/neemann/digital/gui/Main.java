@@ -278,6 +278,14 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         }.setToolTip(Lang.get("menu_help_elements_tt")).createJMenuItem());
         new DocumentationLocator().addMenuTo(helpMenu);
         helpMenu.addSeparator();
+        helpMenu.add(new ToolTipAction(de.neemann.digital.gui.modern.ModernUI.words("检查更新…", "Check for Updates…")) {
+            @Override
+            public void actionPerformed(ActionEvent actionEvent) {
+                CheckForNewRelease.checkNow(Main.this);
+            }
+        }.setToolTip(de.neemann.digital.gui.modern.ModernUI.words(
+                "检查 Digital Modern 最新版本并覆盖更新",
+                "Check for the latest Digital Modern release and update in place")).createJMenuItem());
         helpMenu.add(InfoDialog.getInstance().createMenuItem(this, MESSAGE));
         menuBar.add(helpMenu);
 
