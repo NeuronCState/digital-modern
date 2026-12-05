@@ -31,8 +31,8 @@ import static de.neemann.digital.draw.shapes.GenericShape.SIZE;
 public final class CircuitAutoLayout {
 
     private static final int MIN_COL_GAP_CELLS = 5;
-    private static final int MAX_COL_GAP_CELLS = 9;
-    private static final int ROW_GAP_CELLS = 3;
+    private static final int MAX_COL_GAP_CELLS = 32;
+    private static final int ROW_GAP_CELLS = 4;
 
     private CircuitAutoLayout() {
     }
@@ -260,27 +260,26 @@ public final class CircuitAutoLayout {
 
     private static void routeAllNets(Circuit circuit, List<VisualElement> elements,
                                      List<CircuitAutoRouter.LogicalNet> nets) {
-        List<Wire> oldWires = new ArrayList<>(circuit.getWires());
-        for (Wire w : oldWires) {
-            circuit.delete(w);
-        }
+        // Clear all existing wires in one step (calling circuit.delete in a loop
+        // runs WireConsistencyChecker which merges/replaces remaining Wire objects)
+        circuit.getWires().clear();
 
         List<List<Vector>> netPointLists = new ArrayList<>();
         for (CircuitAutoRouter.LogicalNet net : nets) {
             if (net.getPins().size() < 2) {
                 continue;
             }
-            List<Vector> pts = CircuitAutoRouter.collectNetPoints(elements, net);
+            List<Vector> pts = CircuitAutoRouter.collectNetPinPoints(elements, net);
             if (pts.size() >= 2) {
                 netPointLists.add(pts);
             }
         }
         netPointLists.sort(Comparator.comparingInt(CircuitAutoLayout::netBoundingPerimeter));
 
-        Set<Long> occupiedCells = new HashSet<>();
+        CircuitAutoRouter.NetOccupancy occupancy = new CircuitAutoRouter.NetOccupancy();
         ArrayList<Wire> routedWires = new ArrayList<>();
         for (List<Vector> pts : netPointLists) {
-            routedWires.addAll(CircuitAutoRouter.routeNet(circuit, pts, occupiedCells));
+            routedWires.addAll(CircuitAutoRouter.routeNetIsolated(circuit, pts, occupancy));
         }
         if (!routedWires.isEmpty()) {
             circuit.add(routedWires);

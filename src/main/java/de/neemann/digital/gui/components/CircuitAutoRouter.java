@@ -29,8 +29,8 @@ public final class CircuitAutoRouter {
     private static final int STEP_COST = 10;
     private static final int BEND_COST = 18;
     private static final int CONGESTION_COST = 24;
-    private static final int MAX_EXPANSIONS = 7000;
-    private static final int SEARCH_MARGIN = 14;
+    private static final int MAX_EXPANSIONS = 25000;
+    private static final int SEARCH_MARGIN = 18;
 
     private CircuitAutoRouter() {
     }
@@ -321,6 +321,129 @@ public final class CircuitAutoRouter {
     }
 
     /**
+     * Builds the set of cells directly adjacent to unrelated pins so other nets
+     * never turn corners right in front of another pin's only doorway.
+     */
+    private static Set<Long> buildPinHaloCells(Circuit circuit, Vector allowedPos1, Vector allowedPos2) {
+        Set<Long> halo = new HashSet<>();
+        long allow1 = allowedPos1 != null ? packGrid(toGrid(allowedPos1.x), toGrid(allowedPos1.y)) : Long.MIN_VALUE;
+        long allow2 = allowedPos2 != null ? packGrid(toGrid(allowedPos2.x), toGrid(allowedPos2.y)) : Long.MIN_VALUE;
+        int[][] offs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        Set<Long> ownHalo = new HashSet<>();
+        if (allowedPos1 != null) {
+            int gx = toGrid(allowedPos1.x), gy = toGrid(allowedPos1.y);
+            ownHalo.add(allow1);
+            for (int[] o : offs) ownHalo.add(packGrid(gx + o[0], gy + o[1]));
+        }
+        if (allowedPos2 != null) {
+            int gx = toGrid(allowedPos2.x), gy = toGrid(allowedPos2.y);
+            ownHalo.add(allow2);
+            for (int[] o : offs) ownHalo.add(packGrid(gx + o[0], gy + o[1]));
+        }
+        for (VisualElement el : circuit.getElements()) {
+            for (Pin p : el.getPins()) {
+                int gx = toGrid(p.getPos().x);
+                int gy = toGrid(p.getPos().y);
+                long pk = packGrid(gx, gy);
+                if (pk == allow1 || pk == allow2) {
+                    continue;
+                }
+                for (int[] o : offs) {
+                    long hk = packGrid(gx + o[0], gy + o[1]);
+                    if (!ownHalo.contains(hk)) {
+                        halo.add(hk);
+                    }
+                }
+            }
+        }
+        return halo;
+    }
+
+    /**
+     * Tracks directional occupancy of previously routed nets so new nets can
+     * cross them perpendicularly without creating collinear overlaps, corners,
+     * or T-junctions that would electrically short-circuit distinct nets.
+     */
+    public static final class NetOccupancy {
+        private final Set<Long> horiz = new HashSet<>();
+        private final Set<Long> vert = new HashSet<>();
+        private final Set<Long> junction = new HashSet<>();
+
+        /**
+         * @return true if no cells are occupied
+         */
+        public boolean isEmpty() {
+            return horiz.isEmpty() && vert.isEmpty() && junction.isEmpty();
+        }
+
+        /**
+         * @param cellKey packed grid key
+         * @return true if another net has an endpoint, corner, or diagonal segment here
+         */
+        public boolean isJunction(long cellKey) {
+            return junction.contains(cellKey);
+        }
+
+        /**
+         * @param cellKey packed grid key
+         * @param dir     1 for horizontal, 2 for vertical
+         * @return true if another net already runs collinearly through this cell
+         */
+        public boolean isOccupiedInDir(long cellKey, int dir) {
+            return dir == 1 ? horiz.contains(cellKey) : (dir == 2 && vert.contains(cellKey));
+        }
+
+        /**
+         * @param cellKey packed grid key
+         * @return true if any wire of another net touches this cell
+         */
+        public boolean isOccupiedAny(long cellKey) {
+            return junction.contains(cellKey) || horiz.contains(cellKey) || vert.contains(cellKey);
+        }
+
+        /**
+         * Records all cells covered by the given wires of a completed net.
+         *
+         * @param wires wires belonging to an already-routed net
+         */
+        public void addWires(Collection<Wire> wires) {
+            if (wires == null || wires.isEmpty()) {
+                return;
+            }
+            for (Wire w : wires) {
+                int x1 = toGrid(w.p1.x);
+                int y1 = toGrid(w.p1.y);
+                int x2 = toGrid(w.p2.x);
+                int y2 = toGrid(w.p2.y);
+                junction.add(packGrid(x1, y1));
+                junction.add(packGrid(x2, y2));
+                if (x1 == x2 && y1 == y2) {
+                    continue;
+                }
+                int dx = Integer.compare(x2, x1);
+                int dy = Integer.compare(y2, y1);
+                boolean isHoriz = (y1 == y2);
+                boolean isVert = (x1 == x2);
+                int x = x1 + dx;
+                int y = y1 + dy;
+                int guard = 0;
+                while ((x != x2 || y != y2) && guard++ < 2000) {
+                    long k = packGrid(x, y);
+                    if (isHoriz) {
+                        horiz.add(k);
+                    } else if (isVert) {
+                        vert.add(k);
+                    } else {
+                        junction.add(k);
+                    }
+                    x += dx;
+                    y += dy;
+                }
+            }
+        }
+    }
+
+    /**
      * Routes an orthogonal obstacle-free wire path from {@code start} to {@code end}.
      *
      * @param circuit          circuit containing obstacle elements
@@ -332,6 +455,29 @@ public final class CircuitAutoRouter {
      */
     public static List<Wire> route(Circuit circuit, Vector start, Vector end,
                                    boolean preferHorizontal, Set<Long> occupiedCells) {
+        return routeInternal(circuit, start, end, preferHorizontal, occupiedCells, null);
+    }
+
+    /**
+     * Routes an orthogonal obstacle-free wire path that strictly avoids electrical
+     * short-circuits (collinear overlaps, bends, and junctions) with other nets.
+     *
+     * @param circuit          circuit containing obstacle elements
+     * @param start            start point (grid aligned)
+     * @param end              end point (grid aligned)
+     * @param preferHorizontal corner orientation preference
+     * @param occupancy        directional occupancy of previously routed nets
+     * @return list of orthogonal wire segments
+     */
+    public static List<Wire> routeIsolated(Circuit circuit, Vector start, Vector end,
+                                           boolean preferHorizontal, NetOccupancy occupancy) {
+        return routeInternal(circuit, start, end, preferHorizontal, null, occupancy);
+    }
+
+    private static List<Wire> routeInternal(Circuit circuit, Vector start, Vector end,
+                                            boolean preferHorizontal,
+                                            Set<Long> occupiedCells,
+                                            NetOccupancy occupancy) {
         Vector s = CircuitComponent.raster(start);
         Vector e = CircuitComponent.raster(end);
         if (s.equals(e)) {
@@ -345,14 +491,27 @@ public final class CircuitAutoRouter {
 
         Set<Long> blocked = buildBlockedCells(circuit, s, e);
 
+        boolean noOtherNets = (occupiedCells == null || occupiedCells.isEmpty())
+                && (occupancy == null || occupancy.isEmpty());
         // Fast path: preferred L-shape is completely clear and uncluttered
-        if (occupiedCells == null || occupiedCells.isEmpty()) {
+        if (noOtherNets) {
             List<Wire> fast = tryLPath(sx, sy, ex, ey, preferHorizontal, blocked);
             if (fast != null) {
                 return fast;
             }
         }
 
+        return routeInternalWithDir(circuit, s, e, sx, sy, ex, ey, preferHorizontal,
+                blocked, occupiedCells, occupancy, 0);
+    }
+
+    private static List<Wire> routeInternalWithDir(Circuit circuit, Vector s, Vector e,
+                                                   int sx, int sy, int ex, int ey,
+                                                   boolean preferHorizontal,
+                                                   Set<Long> blocked,
+                                                   Set<Long> occupiedCells,
+                                                   NetOccupancy occupancy,
+                                                   int forbiddenStartDir) {
         // Compute search bounds expanding around start/end and any elements in between
         int minGx = Math.min(sx, ex) - SEARCH_MARGIN;
         int maxGx = Math.max(sx, ex) + SEARCH_MARGIN;
@@ -379,11 +538,27 @@ public final class CircuitAutoRouter {
             }
         }
 
+        Set<Long> pinHalo = occupancy != null ? buildPinHaloCells(circuit, s, e) : Collections.emptySet();
         RouteContext ctx = new RouteContext(
-                preferHorizontal, minGx, maxGx, minGy, maxGy, blocked, occupiedCells);
+                preferHorizontal, minGx, maxGx, minGy, maxGy, blocked, pinHalo, occupiedCells,
+                occupancy, MAX_EXPANSIONS, forbiddenStartDir);
         List<Wire> aStarPath = runAStar(sx, sy, ex, ey, ctx);
         if (aStarPath != null && !aStarPath.isEmpty()) {
             return aStarPath;
+        }
+
+        // Retry with expanded corridor in dense bus layouts (relaxing pinHalo bend guard only if needed)
+        RouteContext wideCtx = new RouteContext(
+                preferHorizontal, minGx - 40, maxGx + 40, minGy - 40, maxGy + 40,
+                blocked, Collections.emptySet(), occupiedCells, occupancy, MAX_EXPANSIONS * 4, forbiddenStartDir);
+        aStarPath = runAStar(sx, sy, ex, ey, wideCtx);
+        if (aStarPath != null && !aStarPath.isEmpty()) {
+            return aStarPath;
+        }
+
+        // If forbiddenStartDir boxed in the start pin, return null so caller can pick another anchor
+        if (forbiddenStartDir != 0) {
+            return null;
         }
 
         // Graceful fallback to L-shape if endpoint is completely boxed in
@@ -397,18 +572,28 @@ public final class CircuitAutoRouter {
         private final int minGy;
         private final int maxGy;
         private final Set<Long> blocked;
+        private final Set<Long> pinHalo;
         private final Set<Long> occupiedCells;
+        private final NetOccupancy occupancy;
+        private final int maxExpansions;
+        private final int forbiddenStartDir;
 
         private RouteContext(boolean preferHorizontal, int minGx, int maxGx,
                              int minGy, int maxGy, Set<Long> blocked,
-                             Set<Long> occupiedCells) {
+                             Set<Long> pinHalo,
+                             Set<Long> occupiedCells, NetOccupancy occupancy,
+                             int maxExpansions, int forbiddenStartDir) {
             this.preferHorizontal = preferHorizontal;
             this.minGx = minGx;
             this.maxGx = maxGx;
             this.minGy = minGy;
             this.maxGy = maxGy;
             this.blocked = blocked;
+            this.pinHalo = pinHalo;
             this.occupiedCells = occupiedCells;
+            this.occupancy = occupancy;
+            this.maxExpansions = maxExpansions;
+            this.forbiddenStartDir = forbiddenStartDir;
         }
     }
 
@@ -491,7 +676,7 @@ public final class CircuitAutoRouter {
         int[][] dirs = {{1, 0, 1}, {-1, 0, 1}, {0, 1, 2}, {0, -1, 2}};
         int expansions = 0;
 
-        while (!open.isEmpty() && expansions < MAX_EXPANSIONS) {
+        while (!open.isEmpty() && expansions < ctx.maxExpansions) {
             SearchNode cur = open.poll();
             if (cur.gx == ex && cur.gy == ey) {
                 return reconstructWires(cur);
@@ -502,6 +687,7 @@ public final class CircuitAutoRouter {
                 continue;
             }
             expansions++;
+            long curKey = packGrid(cur.gx, cur.gy);
 
             for (int[] d : dirs) {
                 int nx = cur.gx + d[0];
@@ -510,22 +696,47 @@ public final class CircuitAutoRouter {
                 if (nx < ctx.minGx || nx > ctx.maxGx || ny < ctx.minGy || ny > ctx.maxGy) {
                     continue;
                 }
+                if (cur.dir == 0 && ctx.forbiddenStartDir != 0 && ndir == ctx.forbiddenStartDir) {
+                    // Prevent leaving a pin collinearly with its existing wire (WireConsistencyChecker would merge away the pin endpoint)
+                    continue;
+                }
+                boolean isBend = (cur.dir != 0 && cur.dir != ndir);
+                if (isBend && ctx.occupancy != null && ctx.occupancy.isOccupiedAny(curKey)) {
+                    // Turning a corner on another net's wire would short-circuit the two nets
+                    continue;
+                }
+                if (isBend && !ctx.pinHalo.isEmpty() && ctx.pinHalo.contains(curKey)) {
+                    // Never turn a corner right in front of an unrelated pin's doorway
+                    continue;
+                }
                 long cellKey = packGrid(nx, ny);
                 if (ctx.blocked.contains(cellKey)) {
                     continue;
                 }
+                boolean isGoal = (nx == ex && ny == ey);
                 int cost = STEP_COST;
                 if (cur.dir == 0) {
                     boolean isHoriz = ndir == 1;
                     if (isHoriz != ctx.preferHorizontal) {
                         cost += 3;
                     }
-                } else if (cur.dir != ndir) {
+                } else if (isBend) {
                     cost += BEND_COST;
                 }
-                if (ctx.occupiedCells != null && ctx.occupiedCells.contains(cellKey)
-                        && !(nx == ex && ny == ey)) {
+                if (ctx.occupancy != null && !isGoal) {
+                    if (ctx.occupancy.isJunction(cellKey) || ctx.occupancy.isOccupiedInDir(cellKey, ndir)) {
+                        // Entering another net's endpoint/corner or running collinearly causes a short
+                        continue;
+                    }
+                    if (ctx.occupancy.isOccupiedAny(cellKey)) {
+                        // Clean perpendicular crossing is electrically isolated; prefer avoiding it
+                        cost += CONGESTION_COST;
+                    }
+                } else if (ctx.occupiedCells != null && ctx.occupiedCells.contains(cellKey) && !isGoal) {
                     cost += CONGESTION_COST;
+                }
+                if (!isGoal && !ctx.pinHalo.isEmpty() && ctx.pinHalo.contains(cellKey)) {
+                    cost += 60;
                 }
                 int ng = cur.g + cost;
                 long nState = stateKey(nx, ny, ndir);
@@ -586,6 +797,24 @@ public final class CircuitAutoRouter {
      * @return list of wires connecting all points in the net
      */
     public static List<Wire> routeNet(Circuit circuit, List<Vector> rawPoints, Set<Long> occupiedCells) {
+        return routeNetInternal(circuit, rawPoints, occupiedCells, null);
+    }
+
+    /**
+     * Routes all pins/points of a single logical net while strictly preventing
+     * electrical short-circuits with previously routed nets in {@code occupancy}.
+     *
+     * @param circuit   the circuit (used for obstacles)
+     * @param rawPoints target points belonging to the net
+     * @param occupancy directional occupancy of previously routed nets (updated in place)
+     * @return list of wires connecting all points in the net
+     */
+    public static List<Wire> routeNetIsolated(Circuit circuit, List<Vector> rawPoints, NetOccupancy occupancy) {
+        return routeNetInternal(circuit, rawPoints, null, occupancy);
+    }
+
+    private static List<Wire> routeNetInternal(Circuit circuit, List<Vector> rawPoints,
+                                               Set<Long> occupiedCells, NetOccupancy occupancy) {
         List<Vector> unique = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
         for (Vector p : rawPoints) {
@@ -599,12 +828,24 @@ public final class CircuitAutoRouter {
             return Collections.emptyList();
         }
 
+        // Track pin coordinates and their attached wire directions (1=H, 2=V, 3=both)
+        // so we never create a degree-2 collinear pass-through at a pin (which
+        // WireConsistencyChecker would merge into a single segment, disconnecting the pin).
+        Set<Long> pinKeys = new HashSet<>(seen);
+        Map<Long, Integer> pinDirMask = new HashMap<>();
+
         // Connect points via Prim's MST ordered by Manhattan distance
         boolean[] connected = new boolean[unique.size()];
         connected[0] = true;
         List<Vector> netVertices = new ArrayList<>();
+        Set<Long> netVertexKeys = new HashSet<>();
         netVertices.add(unique.get(0));
+        netVertexKeys.add(packGrid(toGrid(unique.get(0).x), toGrid(unique.get(0).y)));
 
+        // Track interior wire cells already used as a T-junction so we never attach
+        // a second branch to the same cell (which would form a 4-way '+' crossing that
+        // WireConsistencyChecker merges into two unconnected crossing wires!).
+        Set<Long> usedBranchCells = new HashSet<>();
         List<Wire> netWires = new ArrayList<>();
         for (int step = 1; step < unique.size(); step++) {
             int bestNext = -1;
@@ -616,9 +857,15 @@ public final class CircuitAutoRouter {
                 }
                 Vector cand = unique.get(i);
                 for (Vector anchor : netVertices) {
+                    long ak = packGrid(toGrid(anchor.x), toGrid(anchor.y));
+                    if (!pinKeys.contains(ak) && usedBranchCells.contains(ak)) {
+                        continue;
+                    }
                     int dist = Math.abs(cand.x - anchor.x) + Math.abs(cand.y - anchor.y);
-                    if (dist < bestDist) {
-                        bestDist = dist;
+                    // Prefer branching from non-pin wire trunk cells over pins when distance is similar
+                    int adjDist = dist + (pinKeys.contains(ak) && pinDirMask.getOrDefault(ak, 0) != 0 ? SIZE : 0);
+                    if (adjDist < bestDist) {
+                        bestDist = adjDist;
                         bestNext = i;
                         bestAnchor = anchor;
                     }
@@ -629,20 +876,114 @@ public final class CircuitAutoRouter {
             }
             Vector target = unique.get(bestNext);
             connected[bestNext] = true;
-            boolean preferH = Math.abs(target.x - bestAnchor.x) >= Math.abs(target.y - bestAnchor.y);
-            List<Wire> segs = route(circuit, bestAnchor, target, preferH, occupiedCells);
+            List<Wire> segs = routeBranchSafely(circuit, bestAnchor, target, netVertices,
+                    pinKeys, pinDirMask, usedBranchCells, occupiedCells, occupancy);
             netWires.addAll(segs);
-            netVertices.add(target);
+            if (!segs.isEmpty()) {
+                Vector actualStart = segs.get(0).p1;
+                long sk = packGrid(toGrid(actualStart.x), toGrid(actualStart.y));
+                if (!pinKeys.contains(sk)) {
+                    usedBranchCells.add(sk);
+                }
+            }
             for (Wire w : segs) {
-                netVertices.add(w.p1);
-                netVertices.add(w.p2);
+                int dirBit = (w.p1.y == w.p2.y) ? 1 : ((w.p1.x == w.p2.x) ? 2 : 3);
+                long k1 = packGrid(toGrid(w.p1.x), toGrid(w.p1.y));
+                long k2 = packGrid(toGrid(w.p2.x), toGrid(w.p2.y));
+                if (pinKeys.contains(k1)) {
+                    pinDirMask.merge(k1, dirBit, (a, b) -> a | b);
+                }
+                if (pinKeys.contains(k2)) {
+                    pinDirMask.merge(k2, dirBit, (a, b) -> a | b);
+                }
+                addSteinerVertices(w, netVertices, netVertexKeys, occupancy);
+            }
+            long tk = packGrid(toGrid(target.x), toGrid(target.y));
+            if (netVertexKeys.add(tk)) {
+                netVertices.add(target);
             }
         }
 
+        if (occupancy != null) {
+            occupancy.addWires(netWires);
+        }
         if (occupiedCells != null) {
             markWireCells(netWires, occupiedCells);
         }
         return netWires;
+    }
+
+    private static List<Wire> routeBranchSafely(Circuit circuit, Vector bestAnchor, Vector target,
+                                                List<Vector> netVertices, Set<Long> pinKeys,
+                                                Map<Long, Integer> pinDirMask,
+                                                Set<Long> usedBranchCells,
+                                                Set<Long> occupiedCells, NetOccupancy occupancy) {
+        Vector s = CircuitComponent.raster(bestAnchor);
+        Vector e = CircuitComponent.raster(target);
+        if (s.equals(e)) {
+            return Collections.emptyList();
+        }
+        boolean preferH = Math.abs(e.x - s.x) >= Math.abs(e.y - s.y);
+        long ak = packGrid(toGrid(s.x), toGrid(s.y));
+        int mask = pinKeys.contains(ak) ? pinDirMask.getOrDefault(ak, 0) : 0;
+        int forbiddenStartDir = (mask == 1 || mask == 2) ? mask : 0;
+
+        if (forbiddenStartDir == 0) {
+            return routeInternal(circuit, s, e, preferH, occupiedCells, occupancy);
+        }
+
+        Set<Long> blocked = buildBlockedCells(circuit, s, e);
+        List<Wire> segs = routeInternalWithDir(circuit, s, e,
+                toGrid(s.x), toGrid(s.y), toGrid(e.x), toGrid(e.y),
+                preferH, blocked, occupiedCells, occupancy, forbiddenStartDir);
+        if (segs != null && !segs.isEmpty()) {
+            return segs;
+        }
+
+        // Start pin's perpendicular exits were all blocked; try nearest unused non-pin trunk vertex
+        Vector bestTrunk = null;
+        int bestTrunkDist = Integer.MAX_VALUE;
+        for (Vector v : netVertices) {
+            long vk = packGrid(toGrid(v.x), toGrid(v.y));
+            if (pinKeys.contains(vk) || usedBranchCells.contains(vk)) {
+                continue;
+            }
+            int d = Math.abs(e.x - v.x) + Math.abs(e.y - v.y);
+            if (d < bestTrunkDist) {
+                bestTrunkDist = d;
+                bestTrunk = v;
+            }
+        }
+        if (bestTrunk != null) {
+            boolean trunkPreferH = Math.abs(e.x - bestTrunk.x) >= Math.abs(e.y - bestTrunk.y);
+            return routeInternal(circuit, bestTrunk, e, trunkPreferH, occupiedCells, occupancy);
+        }
+        return routeInternal(circuit, s, e, preferH, occupiedCells, occupancy);
+    }
+
+    private static void addSteinerVertices(Wire w, List<Vector> netVertices,
+                                           Set<Long> netVertexKeys, NetOccupancy occupancy) {
+        int x1 = toGrid(w.p1.x);
+        int y1 = toGrid(w.p1.y);
+        int x2 = toGrid(w.p2.x);
+        int y2 = toGrid(w.p2.y);
+        int dx = Integer.compare(x2, x1);
+        int dy = Integer.compare(y2, y1);
+        int x = x1;
+        int y = y1;
+        int guard = 0;
+        while (guard++ < 2000) {
+            long k = packGrid(x, y);
+            // Never branch from a cell where this net crossed another net
+            if ((occupancy == null || !occupancy.isOccupiedAny(k)) && netVertexKeys.add(k)) {
+                netVertices.add(fromGrid(x, y));
+            }
+            if (x == x2 && y == y2) {
+                break;
+            }
+            x += dx;
+            y += dy;
+        }
     }
 
     /**
@@ -715,30 +1056,29 @@ public final class CircuitAutoRouter {
                             break;
                         }
                     }
-                    if (touches && !net.wires.isEmpty()) {
+                    if (touches && (!net.wires.isEmpty() || net.pins.size() >= 2)) {
                         affected.add(net);
                         wiresToRemove.addAll(net.wires);
                     }
                 }
 
-                // Remove old wires of affected nets
-                for (Wire w : wiresToRemove) {
-                    circuit.delete(w);
-                }
+                // Remove old wires of affected nets in batch (calling circuit.delete in a loop
+                // triggers WireConsistencyChecker which replaces remaining Wire instances)
+                circuit.getWires().removeAll(wiresToRemove);
 
                 // Move & rotate the element
                 VisualElement moved = elements.get(targetIdx);
                 moved.setPos(targetPos);
                 moved.setRotation(targetRot);
 
-                // Re-route affected nets avoiding all element bodies
-                Set<Long> occupied = new HashSet<>();
-                markWireCells(circuit.getWires(), occupied);
+                // Re-route affected nets avoiding all element bodies and other nets
+                NetOccupancy occupancy = new NetOccupancy();
+                occupancy.addWires(circuit.getWires());
 
                 ArrayList<Wire> newWires = new ArrayList<>();
                 for (LogicalNet net : affected) {
                     List<Vector> pts = collectNetPoints(elements, net);
-                    newWires.addAll(routeNet(circuit, pts, occupied));
+                    newWires.addAll(routeNetIsolated(circuit, pts, occupancy));
                 }
                 if (!newWires.isEmpty()) {
                     circuit.add(newWires);
@@ -761,7 +1101,20 @@ public final class CircuitAutoRouter {
      * @return list of current coordinates
      */
     public static List<Vector> collectNetPoints(List<VisualElement> elements, LogicalNet net) {
-        List<Vector> pts = new ArrayList<>(net.pins.size() + net.danglingEnds.size());
+        List<Vector> pts = collectNetPinPoints(elements, net);
+        pts.addAll(net.danglingEnds);
+        return pts;
+    }
+
+    /**
+     * Collects only the current pin coordinates for a logical net (excluding stale dangling wire tips).
+     *
+     * @param elements live elements list
+     * @param net      logical net
+     * @return list of current pin coordinates
+     */
+    public static List<Vector> collectNetPinPoints(List<VisualElement> elements, LogicalNet net) {
+        List<Vector> pts = new ArrayList<>(net.pins.size());
         for (PinRef pr : net.pins) {
             if (pr.elementIndex >= 0 && pr.elementIndex < elements.size()) {
                 Pins pins = elements.get(pr.elementIndex).getPins();
@@ -770,7 +1123,6 @@ public final class CircuitAutoRouter {
                 }
             }
         }
-        pts.addAll(net.danglingEnds);
         return pts;
     }
 

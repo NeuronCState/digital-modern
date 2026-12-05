@@ -1340,6 +1340,8 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         circuitComponent.getActionMap().put(KEY_START_STOP_ACTION, new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent actionEvent) {
+                if (circuitComponent.isWiring())
+                    return;
                 if (model == null)
                     simulationToggleAction.actionPerformed(actionEvent);
                 else

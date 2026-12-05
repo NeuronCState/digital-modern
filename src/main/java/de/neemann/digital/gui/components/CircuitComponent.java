@@ -1180,6 +1180,15 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     }
 
     /**
+     * @return true if the canvas is currently in an interactive wire-drawing or wire-endpoint-dragging state
+     */
+    public boolean isWiring() {
+        return activeMouseController instanceof MouseControllerWireRect
+                || activeMouseController instanceof MouseControllerWireDiag
+                || activeMouseController instanceof MouseControllerDragWireEnd;
+    }
+
+    /**
      * Automatically arranges components and re-routes all wires cleanly.
      */
     public void autoLayoutCircuit() {
@@ -4547,7 +4556,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 List<CircuitAutoRouter.LogicalNet> allNets = CircuitAutoRouter.extractNets(circuit);
                 Set<Wire> wiresToRemove = new HashSet<>();
                 for (CircuitAutoRouter.LogicalNet net : allNets) {
-                    if (net.getWires().isEmpty()) {
+                    if (net.getWires().isEmpty() && net.getPins().size() < 2) {
                         continue;
                     }
                     boolean touchesMoved = false;
@@ -4565,10 +4574,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                         wiresToRemove.addAll(net.getWires());
                     }
                 }
-                for (Wire w : wiresToRemove) {
-                    list.remove(w);
-                    circuit.delete(w);
-                }
+                list.removeAll(wiresToRemove);
+                circuit.getWires().removeAll(wiresToRemove);
             }
 
             for (Movable m : list)
@@ -4578,26 +4585,30 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
             // Ensure manually dragged/moved wires never remain cutting through element bodies
             ArrayList<Wire> reroutedMovedWires = new ArrayList<>();
+            ArrayList<Wire> movedWiresToReplace = new ArrayList<>();
             for (Movable m : list) {
                 if (m instanceof Wire w && CircuitAutoRouter.intersectsElementBody(circuit, w)) {
-                    circuit.delete(w);
+                    movedWiresToReplace.add(w);
                     Vector safeP1 = CircuitAutoRouter.pushOutsideElements(circuit, w.p1);
                     Vector safeP2 = CircuitAutoRouter.pushOutsideElements(circuit, w.p2);
                     boolean preferH = Math.abs(safeP2.x - safeP1.x) >= Math.abs(safeP2.y - safeP1.y);
                     reroutedMovedWires.addAll(CircuitAutoRouter.route(circuit, safeP1, safeP2, preferH, null));
                 }
             }
+            if (!movedWiresToReplace.isEmpty()) {
+                circuit.getWires().removeAll(movedWiresToReplace);
+            }
             if (!reroutedMovedWires.isEmpty()) {
                 circuit.add(reroutedMovedWires);
             }
 
             if (!affectedNets.isEmpty()) {
-                Set<Long> occupied = new HashSet<>();
-                CircuitAutoRouter.markWireCells(circuit.getWires(), occupied);
+                CircuitAutoRouter.NetOccupancy occupancy = new CircuitAutoRouter.NetOccupancy();
+                occupancy.addWires(circuit.getWires());
                 ArrayList<Wire> newWires = new ArrayList<>();
                 for (CircuitAutoRouter.LogicalNet net : affectedNets) {
                     List<Vector> pts = CircuitAutoRouter.collectNetPoints(circuitElements, net);
-                    newWires.addAll(CircuitAutoRouter.routeNet(circuit, pts, occupied));
+                    newWires.addAll(CircuitAutoRouter.routeNetIsolated(circuit, pts, occupancy));
                 }
                 if (!newWires.isEmpty()) {
                     circuit.add(newWires);

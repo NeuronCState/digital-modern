@@ -6,10 +6,11 @@
 
 ## 主要改进
 
-- **全平台现代 UI**：macOS、Windows、Linux 统一采用 FlatLaf 现代样式与系统深浅色自动跟随（Windows 自动匹配微软雅黑 + LCD ClearType 抗锯齿；macOS 支持原生 Vibrancy / Liquid Glass 侧边栏与原生文件对话框）。
-- **高频效率与交互升级**：多标签页工作区、非阻塞内联查找栏（`⌘F`/`Ctrl+F`）、右侧实时属性检查器（`⌘I`/`Ctrl+I`）、侧边栏搜索回车直选与拖拽放置、引脚吸附高亮、画布右键菜单。
+- **全平台现代 UI 与实时缩放**：macOS、Windows、Linux 统一采用 FlatLaf 现代样式与系统深浅色自动跟随（Windows 自动匹配微软雅黑 + LCD ClearType 抗锯齿；macOS 支持原生 Vibrancy / Liquid Glass 侧边栏与原生文件对话框）；支持在设置里调节 UI 放大比例并即时生效，已修复高分屏（HiDPI）双重缩放问题。
+- **自动整理布局与智能避障布线**：工具栏与编辑菜单新增「自动整理布局」（`CircuitAutoLayout` + `CircuitAutoRouter`），可根据电路逻辑关系自动分层排列元件并避障走线；手动拉线时支持智能避障与 `Space` / `F` 翻转折线方向。
+- **高频效率与交互升级**：多标签页工作区、非阻塞内联查找栏（`⌘F`/`Ctrl+F`）、右侧实时属性检查器与电路 I/O 端口概览（`⌘I`/`Ctrl+I`）、侧边栏搜索回车直选与拖拽放置、引脚吸附高亮、画布右键菜单。
 - **自动保存与热退出恢复**：未保存电路每 30 秒自动快照至系统 `~/Documents/Digital/autosave/`；未保存直接关闭后再次打开，会自动恢复上次未保存的标签页草稿。
-- **触控板与触控屏优化**：macOS 原生 AppKit 双指捏合缩放、跨平台高精度双指平移、工具栏「触控模式」大热区开关、画布长按右键菜单与右下角悬浮操作栏。
+- **触控板与触控屏优化**：macOS 原生 AppKit 双指捏合缩放、双指滑动平移画布、实体鼠标滚轮缩放；工具栏「触控模式」大热区开关，支持手指拖拽预览并松手放元件/连线、画布长按右键菜单与右下角悬浮操作栏。
 - **全平台自带 JDK 21 的 Release 包**：GitHub Actions 自动构建并发布 macOS `.dmg`、Windows 原生 `Digital.exe` 便携包、Linux 便携包与通用 JAR。
 - **Digital MCP Server**：位于 `mcp/`，支持 AI 自动构建 `.dig` 电路、运行仿真测试并导出 SVG/PNG 预览。
 
