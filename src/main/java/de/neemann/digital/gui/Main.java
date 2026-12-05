@@ -248,6 +248,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         toolBar.add(circuitComponent.getUndoAction().createJButtonNoText());
         toolBar.add(circuitComponent.getRedoAction().createJButtonNoText());
         toolBar.add(circuitComponent.getDeleteAction().createJButtonNoText());
+        toolBar.add(circuitComponent.getAutoLayoutAction().createJButtonNoText());
         toolBar.addSeparator();
 
         createStartMenu(menuBar, toolBar);
@@ -1098,6 +1099,7 @@ public final class Main extends JFrame implements ClosingWindowListener.ConfirmS
         edit.add(restoreAllFuses.createJMenuItem());
         edit.add(createSpecialEditMenu());
         edit.add(labelPins.createJMenuItem());
+        edit.add(circuitComponent.getAutoLayoutAction().createJMenuItemNoIcon());
         edit.addSeparator();
         edit.add(createTestCaseAction.createJMenuItem());
         edit.addSeparator();

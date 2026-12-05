@@ -8,7 +8,12 @@ package de.neemann.digital.gui.modern;
 import de.neemann.digital.core.element.ElementAttributes;
 import de.neemann.digital.core.element.ElementTypeDescription;
 import de.neemann.digital.core.element.Key;
+import de.neemann.digital.core.element.Keys;
 import de.neemann.digital.core.element.Rotation;
+import de.neemann.digital.core.io.In;
+import de.neemann.digital.core.io.Out;
+import de.neemann.digital.core.io.Probe;
+import de.neemann.digital.core.wiring.Clock;
 import de.neemann.digital.draw.elements.Circuit;
 import de.neemann.digital.draw.elements.VisualElement;
 import de.neemann.digital.draw.library.ElementLibrary;
@@ -24,6 +29,8 @@ import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Live, non-blocking right-hand property inspector panel.
@@ -85,6 +92,13 @@ public final class ModernInspectorPanel extends JPanel {
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         add(scroll, BorderLayout.CENTER);
 
+        circuitComponent.addListener(() -> SwingUtilities.invokeLater(() -> {
+            if (updating || !isVisible()) return;
+            Component focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            if (focusOwner != null && SwingUtilities.isDescendingFrom(focusOwner, this)) return;
+            refresh();
+        }));
+
         ModernUI.addTouchModeListener(() -> {
             setPreferredSize(new Dimension(ModernUI.scaled(256), 500));
             setBorder(new EmptyBorder(ModernUI.scaled(16), ModernUI.scaled(14), ModernUI.scaled(14), ModernUI.scaled(14)));
@@ -130,20 +144,17 @@ public final class ModernInspectorPanel extends JPanel {
                 elCount + " 个元件 · " + wCount + " 条导线",
                 elCount + " components · " + wCount + " wires"));
 
-        JTextArea tip = new JTextArea(ModernUI.words(
-                "单击画布中的元件即可在此实时编辑常用属性，无需弹窗。",
-                "Select a component on the canvas to edit its properties live here."));
-        tip.setEditable(false);
-        tip.setFocusable(false);
-        tip.setOpaque(false);
-        tip.setLineWrap(true);
-        tip.setWrapStyleWord(true);
-        tip.setFont(headerSubtitle.getFont().deriveFont(Font.PLAIN, ModernUI.scaledFont(12f)));
-        tip.setForeground(ModernUI.muted());
-        tip.setAlignmentX(Component.LEFT_ALIGNMENT);
-        tip.setBorder(new EmptyBorder(ModernUI.scaled(6), 0, ModernUI.scaled(14), 0));
-        tip.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(96)));
-        formBody.add(tip);
+        List<VisualElement> inputs = new ArrayList<>();
+        List<VisualElement> outputs = new ArrayList<>();
+        for (VisualElement ve : circuit.getElements()) {
+            if (ve.equalsDescription(In.DESCRIPTION) || ve.equalsDescription(Clock.DESCRIPTION)) {
+                inputs.add(ve);
+            } else if (ve.equalsDescription(Out.DESCRIPTION)
+                    || ve.equalsDescription(Out.LEDDESCRIPTION)
+                    || ve.equalsDescription(Probe.DESCRIPTION)) {
+                outputs.add(ve);
+            }
+        }
 
         int btnH = ModernUI.scaled(34);
         JButton circuitAttrBtn = new JButton(Lang.get("menu_editAttributes"));
@@ -151,6 +162,140 @@ public final class ModernInspectorPanel extends JPanel {
         circuitAttrBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, btnH));
         circuitAttrBtn.addActionListener(e -> circuitComponent.editCircuitAttributes());
         formBody.add(circuitAttrBtn);
+
+        if (inputs.isEmpty() && outputs.isEmpty()) {
+            JTextArea tip = new JTextArea(ModernUI.words(
+                    "放置输入、时钟、输出或探针后，可在此快速定位并在右侧直接重命名，便于测试用例与波形图观测。",
+                    "Inputs, clocks, outputs, and probes will appear here for quick selection and inline renaming."));
+            tip.setEditable(false);
+            tip.setFocusable(false);
+            tip.setOpaque(false);
+            tip.setLineWrap(true);
+            tip.setWrapStyleWord(true);
+            tip.setFont(headerSubtitle.getFont().deriveFont(Font.PLAIN, ModernUI.scaledFont(12f)));
+            tip.setForeground(ModernUI.muted());
+            tip.setAlignmentX(Component.LEFT_ALIGNMENT);
+            tip.setBorder(new EmptyBorder(ModernUI.scaled(12), 0, ModernUI.scaled(8), 0));
+            tip.setMaximumSize(new Dimension(Integer.MAX_VALUE, ModernUI.scaled(96)));
+            formBody.add(tip);
+            return;
+        }
+
+        List<JTextField> renameFields = new ArrayList<>();
+        if (!inputs.isEmpty()) {
+            addIoSectionHeader(ModernUI.words("输入 (" + inputs.size() + ")", "Inputs (" + inputs.size() + ")"));
+            for (VisualElement ve : inputs) {
+                formBody.add(createIoRow(ve, ioBadge(ve), renameFields));
+            }
+        }
+        if (!outputs.isEmpty()) {
+            addIoSectionHeader(ModernUI.words("输出 / 探针 (" + outputs.size() + ")", "Outputs (" + outputs.size() + ")"));
+            for (VisualElement ve : outputs) {
+                formBody.add(createIoRow(ve, ioBadge(ve), renameFields));
+            }
+        }
+    }
+
+    private String ioBadge(VisualElement ve) {
+        String kind;
+        if (ve.equalsDescription(Clock.DESCRIPTION)) {
+            kind = "CLK";
+        } else if (ve.equalsDescription(In.DESCRIPTION)) {
+            kind = "IN";
+        } else if (ve.equalsDescription(Out.LEDDESCRIPTION)) {
+            kind = "LED";
+        } else if (ve.equalsDescription(Probe.DESCRIPTION)) {
+            kind = "PRB";
+        } else {
+            kind = "OUT";
+        }
+        int bits = ve.getElementAttributes().getBits();
+        return bits > 1 ? (kind + "·" + bits) : kind;
+    }
+
+    private void addIoSectionHeader(String title) {
+        JLabel lbl = new JLabel(title);
+        lbl.setFont(lbl.getFont().deriveFont(Font.BOLD, ModernUI.scaledFont(11.5f)));
+        lbl.putClientProperty("modern.muted", true);
+        lbl.setForeground(ModernUI.muted());
+        lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
+        lbl.setBorder(new EmptyBorder(ModernUI.scaled(14), 0, ModernUI.scaled(6), 0));
+        formBody.add(lbl);
+    }
+
+    private JPanel createIoRow(VisualElement ve, String badge, List<JTextField> renameFields) {
+        int rowH = ModernUI.scaled(30);
+        JPanel row = new JPanel(new BorderLayout(ModernUI.scaled(6), 0));
+        row.setOpaque(false);
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(new EmptyBorder(0, 0, ModernUI.scaled(6), 0));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, rowH + ModernUI.scaled(6)));
+
+        JButton locateBtn = new JButton(badge);
+        locateBtn.setFont(locateBtn.getFont().deriveFont(Font.BOLD, ModernUI.scaledFont(10.5f)));
+        locateBtn.setForeground(ModernUI.ink());
+        locateBtn.setFocusable(false);
+        locateBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        locateBtn.setToolTipText(ModernUI.words("点击在画布中选中并定位", "Click to select and locate on canvas"));
+        ModernUI.styleGhostButton(locateBtn);
+        locateBtn.setBorder(new EmptyBorder(ModernUI.scaled(4), ModernUI.scaled(6), ModernUI.scaled(4), ModernUI.scaled(6)));
+        int badgeW = ModernUI.scaled(badge.length() > 4 ? 54 : 44);
+        locateBtn.setPreferredSize(new Dimension(badgeW, rowH));
+        locateBtn.addActionListener(e -> {
+            circuitComponent.removeHighLighted();
+            circuitComponent.setSelection(ve);
+            circuitComponent.centerOn(ve);
+            circuitComponent.requestFocusInWindow();
+        });
+
+        String currentLabel = ve.getElementAttributes().getLabel();
+        JTextField nameField = new JTextField(currentLabel != null ? currentLabel : "");
+        nameField.putClientProperty("JTextField.placeholderText", ModernUI.words("未命名", "Unnamed"));
+        nameField.setToolTipText(ModernUI.words("编辑名称（回车跳到下一项，用于测试用例与波形图）", "Edit label (Enter moves to next, used in tests & waveforms)"));
+        nameField.setPreferredSize(new Dimension(0, rowH));
+        nameField.setMaximumSize(new Dimension(Integer.MAX_VALUE, rowH));
+        int myIndex = renameFields.size();
+        renameFields.add(nameField);
+
+        Runnable commit = () -> {
+            if (updating || circuitComponent.isLocked()) return;
+            String next = nameField.getText().trim();
+            String now = ve.getElementAttributes().getLabel();
+            if (!next.equals(now != null ? now : "")) {
+                applyModify(new ModifyAttribute<>(ve, Keys.LABEL, next));
+            }
+        };
+
+        nameField.addActionListener(e -> {
+            commit.run();
+            if (myIndex + 1 < renameFields.size()) {
+                JTextField nextField = renameFields.get(myIndex + 1);
+                nextField.requestFocusInWindow();
+                nextField.selectAll();
+            } else {
+                circuitComponent.removeHighLighted();
+                circuitComponent.graphicHasChanged();
+                circuitComponent.requestFocusInWindow();
+            }
+        });
+        nameField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                circuitComponent.removeHighLighted();
+                circuitComponent.addHighLighted(Collections.singletonList(ve));
+                circuitComponent.centerOn(ve);
+                circuitComponent.graphicHasChanged();
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                commit.run();
+            }
+        });
+
+        row.add(locateBtn, BorderLayout.WEST);
+        row.add(nameField, BorderLayout.CENTER);
+        return row;
     }
 
     private void buildMultiSelectionView(Collection<VisualElement> elements, int wires) {

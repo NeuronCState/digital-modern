@@ -507,7 +507,7 @@ public class Context implements HGSMap {
         @Override
         protected Object f(Object... args) throws HGSEvalException {
             int bound = Value.toInt(args[0]);
-            return new Long(rand.nextInt(bound));
+            return Long.valueOf(rand.nextInt(bound));
         }
     }
 

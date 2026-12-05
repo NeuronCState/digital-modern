@@ -121,6 +121,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     private final MouseControllerMoveWire mouseMoveWire;
     private final MouseControllerWireDiag mouseWireDiag;
     private final MouseControllerWireRect mouseWireRect;
+    private final MouseControllerDragWireEnd mouseDragWireEnd;
     private final MouseControllerWireSplit mouseWireSplit;
     private final MouseControllerSelect mouseSelect;
     private final MouseControllerMoveSelected mouseMoveSelected;
@@ -134,12 +135,14 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     private final ToolTipAction rotateAction;
     private final ToolTipAction undoAction;
     private final ToolTipAction redoAction;
+    private final ToolTipAction autoLayoutAction;
     private UndoManager<Circuit> undoManager;
     private final List<ChangedListener> externalListeners = new ArrayList<>();
     private final List<Runnable> selectionListeners = new ArrayList<>();
     private final ShapeFactory shapeFactory;
     private Pin hoveredPin;
     private Vector hoveredPinPos;
+    private Vector hoveredWirePos;
     private final Mouse mouse = Mouse.getMouse();
 
     private MouseController activeMouseController;
@@ -235,13 +238,28 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         }.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)).enableAcceleratorIn(this);
         getActionMap().put("escapeAction", escapeAction);
 
-        new ToolTipAction("flipWire") {
+        ToolTipAction flipWireAction = new ToolTipAction("flipWire") {
             @Override
             public void actionPerformed(ActionEvent e) {
                 if (activeMouseController instanceof MouseControllerWireRect)
                     ((MouseControllerWireRect) activeMouseController).flipWire();
+                else if (activeMouseController instanceof MouseControllerDragWireEnd)
+                    ((MouseControllerDragWireEnd) activeMouseController).flipWire();
             }
         }.setAccelerator("F").enableAcceleratorIn(this);
+        getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "flipWireSpace");
+        getActionMap().put("flipWireSpace", flipWireAction);
+
+        autoLayoutAction = new ToolTipAction(
+                de.neemann.digital.gui.modern.ModernUI.words("自动整理布局", "Auto Layout"),
+                createAutoLayoutIcon()) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                autoLayoutCircuit();
+            }
+        }.setToolTip(de.neemann.digital.gui.modern.ModernUI.words(
+                "根据现有元件与逻辑关系自动排列元件并避障走线",
+                "Automatically arrange components and route wires without overlapping"));
 
         new ToolTipAction("splitWire") {
             @Override
@@ -329,9 +347,11 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         mouseInsertList = new MouseControllerInsertCopied(normalCursor);
         mouseMoveElement = new MouseControllerMoveElement(normalCursor);
         mouseMoveWire = new MouseControllerMoveWire(normalCursor);
-        mouseWireRect = new MouseControllerWireRect(normalCursor);
-        mouseWireDiag = new MouseControllerWireDiag(normalCursor);
-        mouseWireSplit = new MouseControllerWireSplit(normalCursor);
+        Cursor crosshairCursor = new Cursor(Cursor.CROSSHAIR_CURSOR);
+        mouseWireRect = new MouseControllerWireRect(crosshairCursor);
+        mouseWireDiag = new MouseControllerWireDiag(crosshairCursor);
+        mouseDragWireEnd = new MouseControllerDragWireEnd(crosshairCursor);
+        mouseWireSplit = new MouseControllerWireSplit(crosshairCursor);
         mouseSelect = new MouseControllerSelect(new Cursor(Cursor.CROSSHAIR_CURSOR));
         mouseMoveSelected = new MouseControllerMoveSelected(moveCursor);
         mouseRun = new MouseControllerRun(normalCursor);
@@ -1152,6 +1172,71 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
      * Moves the current selection by (dx, dy) in circuit coordinates as a
      * single undoable modification.
      */
+    /**
+     * @return the auto-layout & auto-route toolbar action
+     */
+    public ToolTipAction getAutoLayoutAction() {
+        return autoLayoutAction;
+    }
+
+    /**
+     * Automatically arranges components and re-routes all wires cleanly.
+     */
+    public void autoLayoutCircuit() {
+        if (isLocked()) return;
+        if (parent != null) parent.ensureModelIsStopped();
+        if (activeMouseController != mouseNormal) {
+            activeMouseController.escapePressed();
+        }
+        clearSelection();
+        modify(CircuitAutoLayout.createAutoLayoutModification());
+        fitCircuit();
+    }
+
+    private static Icon createAutoLayoutIcon() {
+        return new Icon() {
+            @Override
+            public int getIconWidth() {
+                return de.neemann.digital.gui.modern.ModernUI.scaled(18);
+            }
+
+            @Override
+            public int getIconHeight() {
+                return de.neemann.digital.gui.modern.ModernUI.scaled(18);
+            }
+
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
+                int w = getIconWidth();
+                int h = getIconHeight();
+                double s = w / 18.0;
+                g2.translate(x, y);
+                g2.scale(s, s);
+                Color fg = c != null && !c.isEnabled()
+                        ? UIManager.getColor("Label.disabledForeground")
+                        : de.neemann.digital.gui.modern.ModernUI.ink();
+                if (fg == null) fg = Color.DARK_GRAY;
+                g2.setColor(fg);
+                g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                // Left two small input nodes
+                g2.drawRoundRect(1, 2, 4, 4, 2, 2);
+                g2.drawRoundRect(1, 12, 4, 4, 2, 2);
+                // Right output block
+                g2.drawRoundRect(12, 6, 5, 6, 2, 2);
+                // Orthogonal routed wires
+                g2.drawLine(5, 4, 8, 4);
+                g2.drawLine(8, 4, 8, 8);
+                g2.drawLine(8, 8, 12, 8);
+                g2.drawLine(5, 14, 8, 14);
+                g2.drawLine(8, 14, 8, 10);
+                g2.drawLine(8, 10, 12, 10);
+                g2.dispose();
+            }
+        };
+    }
+
     public void nudgeSelection(int dx, int dy) {
         if (activeMouseController != mouseNormal || isLocked() || !hasSelection()) return;
         Vector delta = new Vector(dx, dy);
@@ -1160,7 +1245,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             Vector nextPos = ve.getPos().add(delta);
             VisualElement expected = new VisualElement(ve);
             expected.setPos(nextPos);
-            modify(new ModifyMoveAndRotElement(ve, nextPos, ve.getRotate()));
+            modify(CircuitAutoRouter.createMoveElementWithReroute(
+                    ve, nextPos, ve.getRotate(),
+                    Lang.get("mod_movedOrRotatedElement_N", getToolTipName(ve))));
             reconcileSelection(Collections.singletonList(expected), null);
             graphicHasChanged();
             return;
@@ -1486,32 +1573,265 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             drawSelection(gr);
         activeMouseController.drawTo(gr);
         gr2.setTransform(oldTrans);
+        drawWireOverlay(gr2);
         drawHoveredPinOverlay(gr2);
 
         lastScaleX = scaleX;
     }
 
+    private double getPinSnapRadius(boolean wiringMode) {
+        if (wiringMode) {
+            return de.neemann.digital.gui.modern.ModernUI.isTouchMode() ? SIZE * 1.15 : SIZE * 0.85;
+        }
+        return de.neemann.digital.gui.modern.ModernUI.isTouchMode() ? SIZE * 1.05 : SIZE * 0.75;
+    }
+
+    private Vector getActiveWireStartPos() {
+        if (activeMouseController == mouseWireRect) {
+            return mouseWireRect.initialPos;
+        }
+        if (activeMouseController == mouseWireDiag && mouseWireDiag.wire != null) {
+            return mouseWireDiag.wire.p1;
+        }
+        if (activeMouseController == mouseDragWireEnd) {
+            return mouseDragWireEnd.anchorPos;
+        }
+        return null;
+    }
+
+    private Vector getActiveWireEndPos() {
+        if (activeMouseController == mouseWireRect) {
+            return mouseWireRect.lastPosition;
+        }
+        if (activeMouseController == mouseWireDiag && mouseWireDiag.wire != null) {
+            return mouseWireDiag.wire.p2;
+        }
+        if (activeMouseController == mouseDragWireEnd) {
+            return mouseDragWireEnd.movingPos;
+        }
+        return null;
+    }
+
+    /**
+     * Finds the strictly closest pin (by Euclidean distance) within the magnetic snap
+     * radius. On dense multi-pin chips, uses a tighter radius inside the chip body so
+     * clicking the chip body/labels still selects or drags the chip, while keeping a
+     * comfortable magnetic capture zone outside the pins. During wiring, excludes the
+     * active start pin so dragging toward an adjacent chip pin won't pull back.
+     */
+    private Pin findBestNearPin(Vector pos, boolean wiringMode, Vector excludePos) {
+        if (pos == null) return null;
+        double outerRadius = getPinSnapRadius(wiringMode);
+        double innerRadius = wiringMode ? outerRadius : SIZE * 0.45;
+        int bboxPad = (int) Math.ceil(outerRadius) + SIZE;
+        Circuit circuit = getCircuitOrShallowCopy();
+
+        Pin bestPin = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (VisualElement el : circuit.getElements()) {
+            GraphicMinMax mm = el.getMinMax(false);
+            if (mm == null || mm.getMin() == null || mm.getMax() == null) continue;
+            if (pos.x < mm.getMin().x - bboxPad || pos.x > mm.getMax().x + bboxPad
+                    || pos.y < mm.getMin().y - bboxPad || pos.y > mm.getMax().y + bboxPad) {
+                continue;
+            }
+            boolean insideBody = !wiringMode && el.matches(pos, false);
+            double maxR = insideBody ? innerRadius : outerRadius;
+            double maxRSq = maxR * maxR;
+            for (Pin p : el.getPins()) {
+                Vector pPos = p.getPos();
+                if (excludePos != null && pPos.equals(excludePos)) {
+                    continue;
+                }
+                double dx = pos.x - pPos.x;
+                double dy = pos.y - pPos.y;
+                double distSq = dx * dx + dy * dy;
+                if (distSq <= maxRSq && distSq < bestDistSq) {
+                    bestDistSq = distSq;
+                    bestPin = p;
+                }
+            }
+        }
+        return bestPin;
+    }
+
+    private Vector findNearPinPos(Vector pos) {
+        Pin pin = findBestNearPin(pos, false, null);
+        return pin != null ? pin.getPos() : null;
+    }
+
+    private Vector snapPointOnWire(Wire w, Vector pos) {
+        if (w == null) return raster(pos);
+        Vector r = raster(pos);
+        if (w.p1.y == w.p2.y) {
+            int minX = Math.min(w.p1.x, w.p2.x);
+            int maxX = Math.max(w.p1.x, w.p2.x);
+            return new Vector(Math.max(minX, Math.min(maxX, r.x)), w.p1.y);
+        }
+        if (w.p1.x == w.p2.x) {
+            int minY = Math.min(w.p1.y, w.p2.y);
+            int maxY = Math.max(w.p1.y, w.p2.y);
+            return new Vector(w.p1.x, Math.max(minY, Math.min(maxY, r.y)));
+        }
+        if (w.isPosOnWire(r)) {
+            return r;
+        }
+        return pos.sub(w.p1).len() <= pos.sub(w.p2).len() ? new Vector(w.p1) : new Vector(w.p2);
+    }
+
+    private boolean isDanglingWireEnd(Wire wire, Vector endpoint) {
+        if (wire == null || endpoint == null) return false;
+        Circuit c = getCircuit();
+        if (c.isPinPos(endpoint)) return false;
+        for (Wire other : c.getWires()) {
+            if (other != wire && other.isPosOnWire(endpoint)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Vector snapWirePos(Vector rawPos) {
+        Vector startPos = getActiveWireStartPos();
+        Pin pin = findBestNearPin(rawPos, true, startPos);
+        if (pin != null) {
+            return pin.getPos();
+        }
+        Circuit obstacleCircuit = getCircuitOrShallowCopy();
+        Wire w = obstacleCircuit.getWireAt(rawPos, (int) Math.round(SIZE * 0.6));
+        if (w != null) {
+            Vector onWire = snapPointOnWire(w, rawPos);
+            if (startPos == null || !onWire.equals(startPos)) {
+                return onWire;
+            }
+        }
+        return CircuitAutoRouter.pushOutsideElements(obstacleCircuit, rawPos);
+    }
+
+    private int getPinRingRadius() {
+        return Math.max(5, Math.min(8, (int) Math.round(SIZE * 0.36 * transform.getScaleX())));
+    }
+
+    private void setWiringStatus(String zh, String en) {
+        if (parent != null) {
+            parent.setStatus(de.neemann.digital.gui.modern.ModernUI.words(zh, en));
+        }
+    }
+
+    private boolean isWiringController() {
+        return activeMouseController == mouseWireRect
+                || activeMouseController == mouseWireDiag
+                || activeMouseController == mouseDragWireEnd;
+    }
+
+    private void drawWireOverlay(Graphics2D g) {
+        if (presentationMode) return;
+        boolean dark = de.neemann.digital.gui.modern.ModernUI.isDarkAppearance();
+        Color accent = dark ? new Color(0x0A84FF) : new Color(0x2563EB);
+
+        // Draw draggable endpoint handles on selected wires in normal mode
+        if (activeMouseController == mouseNormal && !selectedWires.isEmpty()) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
+            Color fill = dark ? new Color(0x1E1E24) : Color.WHITE;
+            int hr = 5;
+            for (Wire w : selectedWires) {
+                Point p1 = transform(w.p1);
+                Point p2 = transform(w.p2);
+                g2.setColor(fill);
+                g2.fillOval(p1.x - hr, p1.y - hr, hr * 2, hr * 2);
+                g2.fillOval(p2.x - hr, p2.y - hr, hr * 2, hr * 2);
+                g2.setColor(accent);
+                g2.setStroke(new BasicStroke(2f));
+                g2.drawOval(p1.x - hr, p1.y - hr, hr * 2, hr * 2);
+                g2.drawOval(p2.x - hr, p2.y - hr, hr * 2, hr * 2);
+            }
+            g2.dispose();
+            return;
+        }
+
+        Vector startPos = getActiveWireStartPos();
+        Vector endPos = getActiveWireEndPos();
+        if (startPos == null) return;
+        Graphics2D g2 = (Graphics2D) g.create();
+        de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
+        int r = getPinRingRadius();
+
+        Point sp = transform(startPos);
+        g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 72));
+        g2.fillOval(sp.x - 6, sp.y - 6, 12, 12);
+        g2.setColor(accent);
+        g2.fillOval(sp.x - 3, sp.y - 3, 6, 6);
+
+        if (endPos != null && !endPos.equals(startPos)) {
+            Point ep = transform(endPos);
+            Circuit c = getCircuitOrShallowCopy();
+            boolean validTarget = c.isPinPos(endPos) || c.isWireAt(endPos);
+            if (validTarget) {
+                Color snapGreen = dark ? new Color(0x34D399) : new Color(0x10B981);
+                g2.setColor(new Color(snapGreen.getRed(), snapGreen.getGreen(), snapGreen.getBlue(), 64));
+                g2.fillOval(ep.x - r - 2, ep.y - r - 2, (r + 2) * 2, (r + 2) * 2);
+                g2.setColor(snapGreen);
+                g2.setStroke(new BasicStroke(2f));
+                g2.drawOval(ep.x - r, ep.y - r, r * 2, r * 2);
+                g2.fillOval(ep.x - 3, ep.y - 3, 6, 6);
+            } else {
+                g2.setColor(accent);
+                g2.fillOval(ep.x - 3, ep.y - 3, 6, 6);
+            }
+        }
+        g2.dispose();
+    }
+
     private void drawHoveredPinOverlay(Graphics2D g) {
-        if (hoveredPin == null || hoveredPinPos == null || presentationMode) return;
-        if (activeMouseController != mouseNormal
-                && activeMouseController != mouseWireRect
-                && activeMouseController != mouseWireDiag) return;
+        if (presentationMode) return;
+        if (activeMouseController != mouseNormal && !isWiringController()) return;
+
+        if (hoveredPin == null || hoveredPinPos == null) {
+            if (activeMouseController == mouseNormal && hoveredWirePos != null) {
+                Point wp = transform(hoveredWirePos);
+                Graphics2D g2 = (Graphics2D) g.create();
+                de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
+                Color accent = de.neemann.digital.gui.modern.ModernUI.isDarkAppearance()
+                        ? new Color(0x0A84FF) : new Color(0x2563EB);
+                int r = Math.max(4, getPinRingRadius() - 1);
+                g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 56));
+                g2.fillOval(wp.x - r - 2, wp.y - r - 2, (r + 2) * 2, (r + 2) * 2);
+                g2.setColor(accent);
+                g2.setStroke(new BasicStroke(1.5f));
+                g2.drawOval(wp.x - r, wp.y - r, r * 2, r * 2);
+                g2.fillOval(wp.x - 2, wp.y - 2, 4, 4);
+                g2.dispose();
+            }
+            return;
+        }
+
         Point sp = transform(hoveredPinPos);
         Graphics2D g2 = (Graphics2D) g.create();
         de.neemann.digital.gui.modern.ModernUI.applyQualityRenderingHints(g2);
-        Color accent = de.neemann.digital.gui.modern.ModernUI.isDarkAppearance()
-                ? new Color(0x0A84FF) : new Color(0x2563EB);
-        g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 64));
-        g2.fillOval(sp.x - 9, sp.y - 9, 18, 18);
-        g2.setColor(accent);
-        g2.setStroke(new BasicStroke(2f));
-        g2.drawOval(sp.x - 7, sp.y - 7, 14, 14);
+        boolean dark = de.neemann.digital.gui.modern.ModernUI.isDarkAppearance();
+        boolean wiring = isWiringController();
+        Vector endPos = wiring ? getActiveWireEndPos() : null;
+        boolean snappedTarget = wiring && endPos != null && endPos.equals(hoveredPinPos)
+                && !hoveredPinPos.equals(getActiveWireStartPos());
+        Color accent = snappedTarget
+                ? (dark ? new Color(0x34D399) : new Color(0x10B981))
+                : (dark ? new Color(0x0A84FF) : new Color(0x2563EB));
+        if (!snappedTarget) {
+            int r = getPinRingRadius();
+            g2.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 64));
+            g2.fillOval(sp.x - r - 2, sp.y - r - 2, (r + 2) * 2, (r + 2) * 2);
+            g2.setColor(accent);
+            g2.setStroke(new BasicStroke(2f));
+            g2.drawOval(sp.x - r, sp.y - r, r * 2, r * 2);
+        }
 
         String name = hoveredPin.getName();
         if (name != null && !name.isEmpty()) {
             String pinNum = hoveredPin.getPinNumber();
             String label = (pinNum != null && !pinNum.isEmpty()) ? (name + " #" + pinNum) : name;
-            g2.setFont(getFont().deriveFont(Font.BOLD, 11f));
+            g2.setFont(de.neemann.digital.gui.modern.ModernUI.scaledFont(11f).deriveFont(Font.BOLD));
             FontMetrics fm = g2.getFontMetrics();
             int tw = fm.stringWidth(label);
             int th = fm.getHeight();
@@ -1529,45 +1849,35 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
     }
 
     private void updateHoveredPin(MouseEvent e) {
-        if (presentationMode || (activeMouseController != mouseNormal
-                && activeMouseController != mouseWireRect
-                && activeMouseController != mouseWireDiag)) {
-            if (hoveredPin != null) {
+        if (presentationMode || (activeMouseController != mouseNormal && !isWiringController())) {
+            if (hoveredPin != null || hoveredWirePos != null) {
                 hoveredPin = null;
                 hoveredPinPos = null;
+                hoveredWirePos = null;
                 repaint();
             }
             return;
         }
+        boolean wiring = isWiringController();
         Vector pos = getPosVector(e);
-        Vector snapped = raster(pos);
-        Pin found = null;
-        Vector foundPos = null;
-        double snapRadius = de.neemann.digital.gui.modern.ModernUI.isTouchMode() ? SIZE * 1.25 : SIZE * 0.85;
-        if (pos.sub(snapped).len() <= snapRadius) {
+        Pin found = findBestNearPin(pos, wiring, wiring ? getActiveWireStartPos() : null);
+        Vector foundPos = found != null ? found.getPos() : null;
+        Vector foundWirePos = null;
+        if (found == null && activeMouseController == mouseNormal && !isLocked()) {
             Circuit circuit = getCircuitOrShallowCopy();
-            VisualElement ve = circuit.getElementAt(pos);
-            if (ve != null) {
-                Pin p = ve.getPinAt(snapped);
-                if (p != null) {
-                    found = p;
-                    foundPos = snapped;
-                }
-            }
-            if (found == null) {
-                for (VisualElement el : circuit.getElements()) {
-                    Pin p = el.getPinAt(snapped);
-                    if (p != null) {
-                        found = p;
-                        foundPos = snapped;
-                        break;
-                    }
+            if (circuit.getElementAt(pos, false) == null) {
+                Wire w = circuit.getWireAt(pos, SIZE2);
+                if (w != null && !selectedWires.contains(w)) {
+                    foundWirePos = snapPointOnWire(w, pos);
                 }
             }
         }
-        if (found != hoveredPin || !Objects.equals(foundPos, hoveredPinPos)) {
+        if (found != hoveredPin
+                || !Objects.equals(foundPos, hoveredPinPos)
+                || !Objects.equals(foundWirePos, hoveredWirePos)) {
             hoveredPin = found;
             hoveredPinPos = foundPos;
+            hoveredWirePos = foundWirePos;
             repaint();
         }
     }
@@ -1845,6 +2155,13 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             menu.add(del);
         } else if (wire != null) {
             if (!selectedWires.contains(wire)) setSelection(wire);
+            JMenuItem branch = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("从此处引出分支导线", "Branch Wire from Here"));
+            branch.setEnabled(!locked);
+            branch.addActionListener(ev -> {
+                clearSelection();
+                mouseWireRect.activate(snapPointOnWire(wire, p));
+            });
+            menu.add(branch);
             JMenuItem split = new JMenuItem(de.neemann.digital.gui.modern.ModernUI.words("分割导线 (S)", "Split Wire (S)"));
             split.setEnabled(!locked);
             split.addActionListener(ev -> mouseWireSplit.activate(wire, p));
@@ -2549,9 +2866,10 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         @Override
         public void mouseExited(MouseEvent e) {
             cancelLongPress();
-            if (hoveredPin != null) {
+            if (hoveredPin != null || hoveredWirePos != null) {
                 hoveredPin = null;
                 hoveredPinPos = null;
+                hoveredWirePos = null;
                 repaint();
             }
         }
@@ -2565,6 +2883,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         @Override
         public void mouseDragged(MouseEvent e) {
             lastMousePos = new Vector(e.getX(), e.getY());
+            updateHoveredPin(e);
             if (wasMoved(e) || isMoved) {
                 cancelLongPress();
                 isMoved = true;
@@ -2677,6 +2996,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         private MouseEvent downButton;
         private VisualElement pressedElement;
         private Wire pressedWire;
+        private Vector pressedPinPos;
+        private Wire pressedWireEndWire;
+        private boolean pressedWireEndIsP1;
         private javax.swing.Timer longPressTimer;
         private boolean longPressFired;
 
@@ -2690,6 +3012,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             pos = null;
             pressedElement = null;
             pressedWire = null;
+            pressedPinPos = null;
+            pressedWireEndWire = null;
             cancelLongPress();
         }
 
@@ -2725,17 +3049,22 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             if (!mouse.isPrimaryClick(e) || !hadFocusAtClick) return;
 
             Vector p = getPosVector(e);
-            VisualElement element = getCircuit().getElementAt(p, false);
 
-            if (element != null) {
-                // Pin click -> start a wire from the pin.
-                if (element.isPinPos(raster(p)) && !mouse.isClickModifier(e)) {
+            // Magnetic pin click -> start a wire from the snapped pin.
+            if (!mouse.isClickModifier(e)) {
+                Vector pinPos = findNearPinPos(p);
+                if (pinPos != null) {
                     if (!isLocked()) {
                         clearSelection();
-                        mouseWireRect.activate(p);
+                        mouseWireRect.activate(pinPos);
                     }
                     return;
                 }
+            }
+
+            VisualElement element = getCircuit().getElementAt(p, false);
+
+            if (element != null) {
                 if (isLocked()) return;
                 if (mouse.isClickModifier(e)) {
                     // Ctrl/Shift+click -> toggle the element in the selection.
@@ -2753,6 +3082,25 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             Wire wire = getCircuit().getWireAt(p, SIZE2);
             if (wire != null) {
                 if (isLocked()) return;
+                if (e.isAltDown()) {
+                    clearSelection();
+                    mouseWireRect.activate(snapPointOnWire(wire, p));
+                    return;
+                }
+                if (!mouse.isClickModifier(e)) {
+                    double tipRadius = SIZE * 0.45;
+                    Vector danglingTip = null;
+                    if (p.sub(wire.p1).len() <= tipRadius && isDanglingWireEnd(wire, wire.p1)) {
+                        danglingTip = wire.p1;
+                    } else if (p.sub(wire.p2).len() <= tipRadius && isDanglingWireEnd(wire, wire.p2)) {
+                        danglingTip = wire.p2;
+                    }
+                    if (danglingTip != null) {
+                        clearSelection();
+                        mouseWireRect.activate(danglingTip);
+                        return;
+                    }
+                }
                 if (mouse.isClickModifier(e)) {
                     toggleSelection(wire);
                 } else if (!selectedWires.contains(wire) || selectedWires.size() > 1 || !selectedElements.isEmpty()) {
@@ -2777,6 +3125,27 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             pos = getPosVector(e);
             pressedElement = getCircuit().getElementAt(pos, false);
             pressedWire = pressedElement == null ? getCircuit().getWireAt(pos, SIZE2) : null;
+            pressedWireEndWire = null;
+            if (!selectedWires.isEmpty() && mouse.isPrimaryClick(e) && !mouse.isClickModifier(e) && !isLocked()) {
+                double handleRadius = de.neemann.digital.gui.modern.ModernUI.isTouchMode() ? SIZE * 0.9 : SIZE * 0.65;
+                double bestDist = handleRadius;
+                for (Wire w : selectedWires) {
+                    double d1 = pos.sub(w.p1).len();
+                    if (d1 <= bestDist) {
+                        bestDist = d1;
+                        pressedWireEndWire = w;
+                        pressedWireEndIsP1 = true;
+                    }
+                    double d2 = pos.sub(w.p2).len();
+                    if (d2 <= bestDist) {
+                        bestDist = d2;
+                        pressedWireEndWire = w;
+                        pressedWireEndIsP1 = false;
+                    }
+                }
+            }
+            pressedPinPos = (pressedWireEndWire == null && mouse.isPrimaryClick(e) && !mouse.isClickModifier(e) && !isLocked())
+                    ? findNearPinPos(pos) : null;
             longPressFired = false;
             cancelLongPress();
 
@@ -2786,6 +3155,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             if (e.getClickCount() == 2
                     && mouse.isPrimaryClick(e)
                     && !isLocked()
+                    && pressedPinPos == null
                     && pressedElement != null
                     && !pressedElement.isPinPos(raster(pos))) {
                 if (selectedElements.contains(pressedElement)
@@ -2817,7 +3187,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             // reach the context menu. Picking the element up here would switch
             // the active mouse controller and thereby cancel the menu timer
             // before it fires.
-            if (mouse.isPrimaryClick(e) && !isLocked() && pressedElement != null
+            if (mouse.isPrimaryClick(e) && !isLocked() && pressedPinPos == null
+                    && pressedElement != null
                     && !selectedElements.contains(pressedElement)
                     && !de.neemann.digital.gui.modern.ModernUI.isTouchMode()) {
                 Vector p0 = pos;
@@ -2843,6 +3214,8 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             cancelLongPress();
             pressedElement = null;
             pressedWire = null;
+            pressedPinPos = null;
+            pressedWireEndWire = null;
         }
 
         @Override
@@ -2853,6 +3226,25 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 Vector p = getPosVector(e);
                 if (pos == null)
                     pos = p;
+
+                // Drag endpoint handle of a selected wire -> reconnect wire end.
+                if (pressedWireEndWire != null && !mouse.isClickModifier(e) && !isLocked()) {
+                    Wire orig = pressedWireEndWire;
+                    Vector anchor = pressedWireEndIsP1 ? orig.p2 : orig.p1;
+                    Vector moving = pressedWireEndIsP1 ? orig.p1 : orig.p2;
+                    pressedWireEndWire = null;
+                    mouseDragWireEnd.activate(orig, anchor, moving);
+                    return activeMouseController.dragged(e);
+                }
+
+                // Drag directly from a pin -> drag-to-wire.
+                if (pressedPinPos != null && !mouse.isClickModifier(e) && !isLocked()) {
+                    Vector startPin = pressedPinPos;
+                    pressedPinPos = null;
+                    clearSelection();
+                    mouseWireRect.activateFromDrag(startPin);
+                    return activeMouseController.dragged(e);
+                }
 
                 if (pressedElement != null
                         && pressedElement.equalsDescription(DummyElement.RECTDESCRIPTION)) {
@@ -2876,13 +3268,19 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                     }
                 }
 
-                // Press on an already-selected wire: drag the selection immediately.
+                // Press on a wire: drag an already-selected wire to move it,
+                // or drag directly from an unselected wire to branch a new wire.
                 if (pressedElement == null
                         && pressedWire != null
-                        && selectedWires.contains(pressedWire)
                         && !mouse.isClickModifier(e)
                         && !isLocked()) {
-                    startMoveSelectionFromMouse(pos);
+                    if (selectedWires.contains(pressedWire)) {
+                        startMoveSelectionFromMouse(pos);
+                        return activeMouseController.dragged(e);
+                    }
+                    Vector wireStart = snapPointOnWire(pressedWire, pos);
+                    clearSelection();
+                    mouseWireRect.activateFromDrag(wireStart);
                     return activeMouseController.dragged(e);
                 }
 
@@ -2903,7 +3301,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             if (selectedElements.size() == 1 && selectedWires.isEmpty()) {
                 VisualElement ve = selectedElements.iterator().next();
                 VisualElement expected = new VisualElement(ve);
-                modify(new ModifyMoveAndRotElement(ve, ve.getPos(), (ve.getRotate() + 1) & 3));
+                modify(CircuitAutoRouter.createMoveElementWithReroute(
+                        ve, ve.getPos(), (ve.getRotate() + 1) & 3,
+                        Lang.get("mod_movedOrRotatedElement_N", getToolTipName(ve))));
                 reconcileSelection(Collections.singletonList(expected), null);
                 graphicHasChanged();
                 return;
@@ -3183,7 +3583,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 visualElement.setPos(visualElement.getPos());
                 if (!visualElement.getPos().equals(originalVisualElement.getPos())
                         || visualElement.getRotate() != originalVisualElement.getRotate()) {
-                    modify(new ModifyMoveAndRotElement(originalVisualElement, visualElement.getPos(), visualElement.getRotate()));
+                    modify(CircuitAutoRouter.createMoveElementWithReroute(
+                            originalVisualElement, visualElement.getPos(), visualElement.getRotate(),
+                            Lang.get("mod_movedOrRotatedElement_N", getToolTipName(originalVisualElement))));
                     insertWires(visualElement);
                 }
             }
@@ -3253,6 +3655,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
     private final class MouseControllerMoveWire extends MouseController {
         private Wire wire;
+        private List<Wire> routedPreview = new ArrayList<>();
         private Vector pos;
         private Wire originalWire;
 
@@ -3266,17 +3669,39 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             shallowCopy = getCircuit().createShallowCopy();
             shallowCopy.delete(originalWire);
             this.wire = new Wire(wire);
+            this.routedPreview = Collections.singletonList(this.wire);
             this.pos = raster(pos);
             deleteAction.setEnabled(true);
             removeHighLighted();
             graphicHasChanged();
         }
 
+        private void updateRoutedPreview() {
+            Circuit obstacleCircuit = shallowCopy != null ? shallowCopy : getCircuit();
+            if (CircuitAutoRouter.intersectsElementBody(obstacleCircuit, wire)) {
+                Vector safeP1 = CircuitAutoRouter.pushOutsideElements(obstacleCircuit, wire.p1);
+                Vector safeP2 = CircuitAutoRouter.pushOutsideElements(obstacleCircuit, wire.p2);
+                boolean preferH = Math.abs(safeP2.x - safeP1.x) >= Math.abs(safeP2.y - safeP1.y);
+                routedPreview = CircuitAutoRouter.route(obstacleCircuit, safeP1, safeP2, preferH, null);
+            } else {
+                routedPreview = Collections.singletonList(wire);
+            }
+        }
+
         @Override
         void clicked(MouseEvent e) {
             if (!originalWire.p1.equals(wire.p1)) {
                 removeHighLighted();
-                modify(new ModifyMoveWire(originalWire, wire));
+                if (routedPreview.size() == 1 && routedPreview.get(0) == wire) {
+                    modify(new ModifyMoveWire(originalWire, wire));
+                } else {
+                    Modifications.Builder<Circuit> mb = new Modifications.Builder<>(Lang.get("mod_movedWire"));
+                    mb.add(new ModifyDeleteWire(originalWire));
+                    for (Wire seg : routedPreview) {
+                        mb.add(new ModifyInsertWire(seg).checkIfLenZero());
+                    }
+                    modify(mb.build());
+                }
                 getCircuit().elementsMoved();
             }
             mouseNormal.activate();
@@ -3284,15 +3709,16 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         void moved(MouseEvent e) {
-            Vector pos = raster(getPosVector(e));
-            final Vector delta = pos.sub(this.pos);
+            Vector nextPos = raster(getPosVector(e));
+            final Vector delta = nextPos.sub(this.pos);
             if (!delta.isZero()) {
                 wire.move(delta);
                 wire.noDot();
+                updateRoutedPreview();
                 isManualScale = true;
                 repaint();
             }
-            this.pos = pos;
+            this.pos = nextPos;
         }
 
         @Override
@@ -3305,7 +3731,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         public void drawTo(Graphic gr) {
-            wire.drawTo(gr, Style.HIGHLIGHT);
+            for (Wire seg : routedPreview) {
+                seg.drawTo(gr, Style.HIGHLIGHT);
+            }
         }
 
         @Override
@@ -3316,19 +3744,24 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
     private final class MouseControllerWireDiag extends MouseController {
         private Wire wire;
+        private boolean dragInitiated;
 
         private MouseControllerWireDiag(Cursor cursor) {
             super(cursor);
         }
 
-        private void activate(Vector startPos, Vector endPos) {
+        private void activate(Vector startPos, Vector endPos, boolean fromDrag) {
             super.activate();
+            dragInitiated = fromDrag;
             wire = new Wire(raster(startPos), raster(endPos));
+            setWiringStatus(
+                    "连线中（斜线） · D 切换直角 · 右键/Esc 取消",
+                    "Wiring (diagonal) · D orthogonal · Right-click/Esc cancel");
         }
 
         @Override
         void moved(MouseEvent e) {
-            wire.setP2(raster(getPosVector(e)));
+            wire.setP2(snapWirePos(getPosVector(e)));
             repaint();
         }
 
@@ -3340,14 +3773,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         void released(MouseEvent e) {
-            if (de.neemann.digital.gui.modern.ModernUI.isTouchMode() && mouse.isPrimaryClick(e)
-                    && wire != null && !wire.p1.equals(wire.p2)) {
-                clicked(e);
+            if ((dragInitiated || de.neemann.digital.gui.modern.ModernUI.isTouchMode())
+                    && mouse.isPrimaryClick(e) && wire != null) {
+                wire.setP2(snapWirePos(getPosVector(e)));
+                if (!wire.p1.equals(wire.p2)) {
+                    clicked(e);
+                } else {
+                    dragInitiated = false;
+                }
             }
         }
 
         @Override
         void clicked(MouseEvent e) {
+            dragInitiated = false;
             if (mouse.isClickModifier(e)) {
                 Vector pos = raster(getPosVector(e));
                 Wire wire = getCircuit().getWireAt(pos, SIZE2);
@@ -3374,19 +3813,21 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         public void escapePressed() {
+            dragInitiated = false;
             mouseNormal.activate();
         }
 
         private void rectangularWire() {
-            mouseWireRect.activate(wire.p1, wire.p2);
+            boolean wasDrag = dragInitiated;
+            mouseWireRect.activate(wire.p1, wire.p2, wasDrag);
         }
     }
 
     private final class MouseControllerWireRect extends MouseController {
-        private Wire wire1;
-        private Wire wire2;
+        private List<Wire> previewWires = new ArrayList<>();
         private boolean selectionMade;
         private boolean firstHorizontal;
+        private boolean dragInitiated;
         private Vector initialPos;
         private Vector lastPosition;
 
@@ -3396,29 +3837,39 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         private void activate(Vector startPos) {
             startPos = raster(startPos);
-            activate(startPos, startPos);
+            activate(startPos, startPos, false);
             selectionMade = false;
         }
 
-        private void activate(Vector startPos, Vector endPos) {
+        private void activateFromDrag(Vector startPos) {
+            startPos = raster(startPos);
+            activate(startPos, startPos, true);
+            selectionMade = false;
+        }
+
+        private void activate(Vector startPos, Vector endPos, boolean fromDrag) {
             super.activate();
+            dragInitiated = fromDrag;
             initialPos = raster(startPos);
-            wire1 = new Wire(startPos, endPos);
-            wire2 = new Wire(startPos, endPos);
             selectionMade = true;
-            lastPosition = endPos;
+            lastPosition = raster(endPos);
+            setWiringStatus(
+                    "连线中（自动避障） · F/空格 切换拐角 · D 切换斜线 · 右键/Esc 取消",
+                    "Wiring (auto-avoid) · F/Space flip corner · D diagonal · Right-click/Esc cancel");
             setWires();
         }
 
         @Override
         void moved(MouseEvent e) {
-            lastPosition = raster(getPosVector(e));
-            if (!selectionMade) {
-                Vector delta = lastPosition.sub(initialPos);
-                boolean dx = Math.abs(delta.x) > DRAG_DISTANCE;
-                boolean dy = Math.abs(delta.y) > DRAG_DISTANCE;
-                if (dx || dy) {
-                    firstHorizontal = dx;
+            lastPosition = snapWirePos(getPosVector(e));
+            Vector delta = lastPosition.sub(initialPos);
+            if (delta.isZero()) {
+                selectionMade = false;
+            } else if (!selectionMade) {
+                int adx = Math.abs(delta.x);
+                int ady = Math.abs(delta.y);
+                if (adx >= SIZE || ady >= SIZE) {
+                    firstHorizontal = adx >= ady;
                     selectionMade = true;
                 }
             }
@@ -3433,26 +3884,30 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         void released(MouseEvent e) {
-            if (de.neemann.digital.gui.modern.ModernUI.isTouchMode() && mouse.isPrimaryClick(e)
-                    && initialPos != null && lastPosition != null && !initialPos.equals(lastPosition)) {
-                clicked(e);
+            if ((dragInitiated || de.neemann.digital.gui.modern.ModernUI.isTouchMode())
+                    && mouse.isPrimaryClick(e) && initialPos != null) {
+                lastPosition = snapWirePos(getPosVector(e));
+                setWires();
+                if (!initialPos.equals(lastPosition)) {
+                    clicked(e);
+                } else {
+                    dragInitiated = false;
+                }
             }
         }
 
         private void setWires() {
-            Vector pm;
-            if (firstHorizontal)
-                pm = new Vector(lastPosition.x, wire1.p1.y);
-            else
-                pm = new Vector(wire1.p1.x, lastPosition.y);
-            wire1.setP2(pm);
-            wire2.setP1(pm);
-            wire2.setP2(lastPosition);
+            if (initialPos == null || lastPosition == null || initialPos.equals(lastPosition)) {
+                previewWires = Collections.emptyList();
+            } else {
+                previewWires = CircuitAutoRouter.route(getCircuit(), initialPos, lastPosition, firstHorizontal, null);
+            }
             repaint();
         }
 
         @Override
         void clicked(MouseEvent e) {
+            dragInitiated = false;
             if (mouse.isClickModifier(e)) {
                 Vector pos = raster(getPosVector(e));
                 Wire wire = getCircuit().getWireAt(pos, SIZE2);
@@ -3462,18 +3917,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 if (mouse.isSecondaryClick(e))
                     mouseNormal.activate();
                 else if (mouse.isPrimaryClick(e)) {
-                    boolean clickOnWire = getCircuit().isWireAt(wire2.p2);
-                    modify(new Modifications.Builder<Circuit>(Lang.get("mod_insertWire"))
-                            .add(new ModifyInsertWire(wire1).checkIfLenZero())
-                            .add(new ModifyInsertWire(wire2).checkIfLenZero())
-                            .build());
-                    if (clickOnWire || getCircuit().isPinPos(wire2.p2))
+                    boolean clickOnWire = getCircuit().isWireAt(lastPosition);
+                    if (!previewWires.isEmpty()) {
+                        Modifications.Builder<Circuit> mb = new Modifications.Builder<>(Lang.get("mod_insertWire"));
+                        for (Wire seg : previewWires) {
+                            mb.add(new ModifyInsertWire(seg).checkIfLenZero());
+                        }
+                        modify(mb.build());
+                    }
+                    if (clickOnWire || getCircuit().isPinPos(lastPosition))
                         mouseNormal.activate();
                     else {
-                        initialPos = wire2.p2;
+                        initialPos = lastPosition;
                         selectionMade = false;
-                        wire1 = new Wire(wire2.p2, wire2.p2);
-                        wire2 = new Wire(wire2.p2, wire2.p2);
+                        previewWires = Collections.emptyList();
                     }
                 }
             }
@@ -3481,17 +3938,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         public void drawTo(Graphic gr) {
-            wire1.drawTo(gr, Style.HIGHLIGHT);
-            wire2.drawTo(gr, Style.HIGHLIGHT);
+            for (Wire seg : previewWires) {
+                seg.drawTo(gr, Style.HIGHLIGHT);
+            }
         }
 
         @Override
         public void escapePressed() {
+            dragInitiated = false;
             mouseNormal.activate();
         }
 
         void diagonalWire() {
-            mouseWireDiag.activate(initialPos, wire2.p2);
+            boolean wasDrag = dragInitiated;
+            mouseWireDiag.activate(initialPos, lastPosition, wasDrag);
             repaint();
         }
 
@@ -3502,9 +3962,121 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         }
     }
 
+    private final class MouseControllerDragWireEnd extends MouseController {
+        private Wire origWire;
+        private Vector anchorPos;
+        private Vector movingPos;
+        private boolean firstHorizontal;
+        private boolean selectionMade;
+        private List<Wire> previewWires = new ArrayList<>();
+
+        private MouseControllerDragWireEnd(Cursor cursor) {
+            super(cursor);
+        }
+
+        private void activate(Wire wire, Vector anchor, Vector moving) {
+            super.activate();
+            this.origWire = wire;
+            this.anchorPos = raster(anchor);
+            this.movingPos = raster(moving);
+            this.selectionMade = false;
+            this.firstHorizontal = Math.abs(movingPos.x - anchorPos.x) >= Math.abs(movingPos.y - anchorPos.y);
+            shallowCopy = getCircuit().createShallowCopy();
+            shallowCopy.delete(origWire);
+            setWiringStatus(
+                    "拖动导线末端重连 · 吸附至新引脚或导线 · F/空格 切换拐角 · Esc 取消",
+                    "Reconnect wire end · Snap to pin or wire · F/Space flip corner · Esc cancel");
+            reroutePreview();
+        }
+
+        private void reroutePreview() {
+            if (anchorPos == null || movingPos == null || anchorPos.equals(movingPos)) {
+                previewWires = Collections.emptyList();
+            } else {
+                Circuit obstacleCircuit = shallowCopy != null ? shallowCopy : getCircuit();
+                previewWires = CircuitAutoRouter.route(obstacleCircuit, anchorPos, movingPos, firstHorizontal, null);
+            }
+            repaint();
+        }
+
+        private void updateTarget(MouseEvent e) {
+            movingPos = snapWirePos(getPosVector(e));
+            Vector delta = movingPos.sub(anchorPos);
+            if (delta.isZero()) {
+                selectionMade = false;
+            } else if (!selectionMade) {
+                int adx = Math.abs(delta.x);
+                int ady = Math.abs(delta.y);
+                if (adx >= SIZE || ady >= SIZE) {
+                    firstHorizontal = adx >= ady;
+                    selectionMade = true;
+                }
+            }
+            reroutePreview();
+        }
+
+        @Override
+        void moved(MouseEvent e) {
+            updateTarget(e);
+        }
+
+        @Override
+        boolean dragged(MouseEvent e) {
+            updateTarget(e);
+            return true;
+        }
+
+        @Override
+        void released(MouseEvent e) {
+            updateTarget(e);
+            commit();
+        }
+
+        @Override
+        void clicked(MouseEvent e) {
+            if (mouse.isSecondaryClick(e)) {
+                escapePressed();
+            } else if (mouse.isPrimaryClick(e)) {
+                commit();
+            }
+        }
+
+        private void commit() {
+            if (!isLocked() && origWire != null) {
+                Modifications.Builder<Circuit> mb = new Modifications.Builder<>(
+                        de.neemann.digital.gui.modern.ModernUI.words("重连导线末端", "Reconnect Wire End"));
+                mb.add(new ModifyDeleteWire(origWire));
+                for (Wire seg : previewWires) {
+                    mb.add(new ModifyInsertWire(seg).checkIfLenZero());
+                }
+                modify(mb.build());
+                getCircuit().elementsMoved();
+            }
+            clearSelection();
+            mouseNormal.activate();
+        }
+
+        private void flipWire() {
+            selectionMade = true;
+            firstHorizontal = !firstHorizontal;
+            reroutePreview();
+        }
+
+        @Override
+        public void drawTo(Graphic gr) {
+            for (Wire seg : previewWires) {
+                seg.drawTo(gr, Style.HIGHLIGHT);
+            }
+        }
+
+        @Override
+        public void escapePressed() {
+            mouseNormal.activate();
+        }
+    }
+
     private final class MouseControllerWireSplit extends MouseController {
-        private Wire wire1;
-        private Wire wire2;
+        private List<Wire> previewWires = new ArrayList<>();
         private Wire origWire;
 
         private MouseControllerWireSplit(Cursor cursor) {
@@ -3513,20 +4085,30 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         private void activate(Wire w, Vector startPos) {
             super.activate();
-            startPos = raster(startPos);
             origWire = w;
             shallowCopy = getCircuit().createShallowCopy();
             shallowCopy.delete(w);
-            wire1 = new Wire(w.p1, startPos);
-            wire2 = new Wire(startPos, w.p2);
+            updateSplitPoint(startPos);
+            setWiringStatus(
+                    "分割导线（自动避障） · 单击确认 · 右键/Esc 取消",
+                    "Split wire (auto-avoid) · Click to confirm · Right-click/Esc cancel");
+        }
+
+        private void updateSplitPoint(Vector rawPos) {
+            Circuit obstacleCircuit = shallowCopy != null ? shallowCopy : getCircuit();
+            Vector p = CircuitAutoRouter.pushOutsideElements(obstacleCircuit, rawPos);
+            List<Wire> segs = new ArrayList<>();
+            boolean h1 = Math.abs(p.x - origWire.p1.x) >= Math.abs(p.y - origWire.p1.y);
+            boolean h2 = Math.abs(origWire.p2.x - p.x) >= Math.abs(origWire.p2.y - p.y);
+            segs.addAll(CircuitAutoRouter.route(obstacleCircuit, origWire.p1, p, h1, null));
+            segs.addAll(CircuitAutoRouter.route(obstacleCircuit, p, origWire.p2, h2, null));
+            previewWires = segs;
+            repaint();
         }
 
         @Override
         void moved(MouseEvent e) {
-            Vector p = raster(getPosVector(e));
-            wire1.setP2(p);
-            wire2.setP1(p);
-            repaint();
+            updateSplitPoint(getPosVector(e));
         }
 
         @Override
@@ -3534,9 +4116,11 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             if (mouse.isPrimaryClick(e)) {
                 Modifications.Builder<Circuit> m = new Modifications.Builder<>(Lang.get("mod_splitWire"));
                 m.add(new ModifyDeleteWire(origWire));
-                m.add(new ModifyInsertWire(wire1));
-                m.add(new ModifyInsertWire(wire2));
+                for (Wire seg : previewWires) {
+                    m.add(new ModifyInsertWire(seg).checkIfLenZero());
+                }
                 modify(m.build());
+                getCircuit().elementsMoved();
                 mouseNormal.activate();
             } else if (mouse.isSecondaryClick(e))
                 escapePressed();
@@ -3549,8 +4133,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         @Override
         public void drawTo(Graphic gr) {
-            wire1.drawTo(gr, Style.HIGHLIGHT);
-            wire2.drawTo(gr, Style.HIGHLIGHT);
+            for (Wire seg : previewWires) {
+                seg.drawTo(gr, Style.HIGHLIGHT);
+            }
         }
     }
 
@@ -3921,12 +4506,14 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             ArrayList<Movable> list = new ArrayList<>();
             ArrayList<VisualElement> circuitElements = circuit.getElements();
             boolean[] usedEl = new boolean[circuitElements.size()];
+            Set<Integer> movedElIndices = new HashSet<>();
             for (ElementRef ref : elementRefs) {
                 for (int i = 0; i < circuitElements.size(); i++) {
                     if (!usedEl[i]) {
                         VisualElement ve = circuitElements.get(i);
                         if (ve.getPos().equals(ref.pos) && ve.getElementName().equals(ref.name)) {
                             usedEl[i] = true;
+                            movedElIndices.add(i);
                             list.add(ve);
                             break;
                         }
@@ -3935,6 +4522,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             }
             ArrayList<Wire> circuitWires = circuit.getWires();
             boolean[] usedWires = new boolean[circuitWires.size()];
+            Set<Wire> movedWireSet = new HashSet<>();
             for (WireRef ref : wireRefs) {
                 for (int i = 0; i < circuitWires.size(); i++) {
                     if (!usedWires[i]) {
@@ -3942,19 +4530,80 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                         if ((w.p1.equals(ref.p1) && w.p2.equals(ref.p2))
                                 || (w.p1.equals(ref.p2) && w.p2.equals(ref.p1))) {
                             usedWires[i] = true;
+                            movedWireSet.add(w);
                             list.add(w);
                             break;
                         }
                     }
                 }
             }
-            if (!list.isEmpty()) {
-                for (Movable m : list)
-                    m.move(accumulatedDelta);
-                for (int i = 0; i < accumulatedRotate; i++)
-                    ModifyMoveSelected.rotateElements(list, center);
-                circuit.elementsMoved();
+            if (list.isEmpty()) {
+                return;
             }
+
+            // Preserve logical connections of any moved element whose net is not rigidly moved
+            List<CircuitAutoRouter.LogicalNet> affectedNets = new ArrayList<>();
+            if (!movedElIndices.isEmpty()) {
+                List<CircuitAutoRouter.LogicalNet> allNets = CircuitAutoRouter.extractNets(circuit);
+                Set<Wire> wiresToRemove = new HashSet<>();
+                for (CircuitAutoRouter.LogicalNet net : allNets) {
+                    if (net.getWires().isEmpty()) {
+                        continue;
+                    }
+                    boolean touchesMoved = false;
+                    boolean allInternal = true;
+                    for (CircuitAutoRouter.PinRef pr : net.getPins()) {
+                        if (movedElIndices.contains(pr.getElementIndex())) {
+                            touchesMoved = true;
+                        } else {
+                            allInternal = false;
+                        }
+                    }
+                    boolean allWiresMoved = movedWireSet.containsAll(net.getWires());
+                    if (touchesMoved && !(allInternal && allWiresMoved)) {
+                        affectedNets.add(net);
+                        wiresToRemove.addAll(net.getWires());
+                    }
+                }
+                for (Wire w : wiresToRemove) {
+                    list.remove(w);
+                    circuit.delete(w);
+                }
+            }
+
+            for (Movable m : list)
+                m.move(accumulatedDelta);
+            for (int i = 0; i < accumulatedRotate; i++)
+                ModifyMoveSelected.rotateElements(list, center);
+
+            // Ensure manually dragged/moved wires never remain cutting through element bodies
+            List<Wire> reroutedMovedWires = new ArrayList<>();
+            for (Movable m : list) {
+                if (m instanceof Wire w && CircuitAutoRouter.intersectsElementBody(circuit, w)) {
+                    circuit.delete(w);
+                    Vector safeP1 = CircuitAutoRouter.pushOutsideElements(circuit, w.p1);
+                    Vector safeP2 = CircuitAutoRouter.pushOutsideElements(circuit, w.p2);
+                    boolean preferH = Math.abs(safeP2.x - safeP1.x) >= Math.abs(safeP2.y - safeP1.y);
+                    reroutedMovedWires.addAll(CircuitAutoRouter.route(circuit, safeP1, safeP2, preferH, null));
+                }
+            }
+            if (!reroutedMovedWires.isEmpty()) {
+                circuit.add(reroutedMovedWires);
+            }
+
+            if (!affectedNets.isEmpty()) {
+                Set<Long> occupied = new HashSet<>();
+                CircuitAutoRouter.markWireCells(circuit.getWires(), occupied);
+                List<Wire> newWires = new ArrayList<>();
+                for (CircuitAutoRouter.LogicalNet net : affectedNets) {
+                    List<Vector> pts = CircuitAutoRouter.collectNetPoints(circuitElements, net);
+                    newWires.addAll(CircuitAutoRouter.routeNet(circuit, pts, occupied));
+                }
+                if (!newWires.isEmpty()) {
+                    circuit.add(newWires);
+                }
+            }
+            circuit.elementsMoved();
         }
 
         @Override
