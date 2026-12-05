@@ -1831,7 +1831,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         if (name != null && !name.isEmpty()) {
             String pinNum = hoveredPin.getPinNumber();
             String label = (pinNum != null && !pinNum.isEmpty()) ? (name + " #" + pinNum) : name;
-            g2.setFont(de.neemann.digital.gui.modern.ModernUI.scaledFont(11f).deriveFont(Font.BOLD));
+            g2.setFont(getFont().deriveFont(Font.BOLD, de.neemann.digital.gui.modern.ModernUI.scaledFont(11f)));
             FontMetrics fm = g2.getFontMetrics();
             int tw = fm.stringWidth(label);
             int th = fm.getHeight();
@@ -4577,7 +4577,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 ModifyMoveSelected.rotateElements(list, center);
 
             // Ensure manually dragged/moved wires never remain cutting through element bodies
-            List<Wire> reroutedMovedWires = new ArrayList<>();
+            ArrayList<Wire> reroutedMovedWires = new ArrayList<>();
             for (Movable m : list) {
                 if (m instanceof Wire w && CircuitAutoRouter.intersectsElementBody(circuit, w)) {
                     circuit.delete(w);
@@ -4594,7 +4594,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             if (!affectedNets.isEmpty()) {
                 Set<Long> occupied = new HashSet<>();
                 CircuitAutoRouter.markWireCells(circuit.getWires(), occupied);
-                List<Wire> newWires = new ArrayList<>();
+                ArrayList<Wire> newWires = new ArrayList<>();
                 for (CircuitAutoRouter.LogicalNet net : affectedNets) {
                     List<Vector> pts = CircuitAutoRouter.collectNetPoints(circuitElements, net);
                     newWires.addAll(CircuitAutoRouter.routeNet(circuit, pts, occupied));

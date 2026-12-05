@@ -9,6 +9,7 @@ import de.neemann.digital.core.element.Keys;
 import de.neemann.digital.core.element.PinDescription;
 import de.neemann.digital.draw.elements.Circuit;
 import de.neemann.digital.draw.elements.Pin;
+import de.neemann.digital.draw.elements.Pins;
 import de.neemann.digital.draw.elements.VisualElement;
 import de.neemann.digital.draw.elements.Wire;
 import de.neemann.digital.draw.graphics.GraphicMinMax;
@@ -74,8 +75,8 @@ public final class CircuitAutoLayout {
 
         for (int i = 0; i < n; i++) {
             VisualElement el = elements.get(i);
-            List<Pin> pins = el.getPins();
-            if (pins.isEmpty()) {
+            Pins pins = el.getPins();
+            if (pins.size() == 0) {
                 continue;
             }
             active[i] = true;
@@ -277,7 +278,7 @@ public final class CircuitAutoLayout {
         netPointLists.sort(Comparator.comparingInt(CircuitAutoLayout::netBoundingPerimeter));
 
         Set<Long> occupiedCells = new HashSet<>();
-        List<Wire> routedWires = new ArrayList<>();
+        ArrayList<Wire> routedWires = new ArrayList<>();
         for (List<Vector> pts : netPointLists) {
             routedWires.addAll(CircuitAutoRouter.routeNet(circuit, pts, occupiedCells));
         }

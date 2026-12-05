@@ -8,6 +8,7 @@ package de.neemann.digital.gui.components;
 import de.neemann.digital.core.element.PinDescription;
 import de.neemann.digital.draw.elements.Circuit;
 import de.neemann.digital.draw.elements.Pin;
+import de.neemann.digital.draw.elements.Pins;
 import de.neemann.digital.draw.elements.VisualElement;
 import de.neemann.digital.draw.elements.Wire;
 import de.neemann.digital.draw.graphics.GraphicMinMax;
@@ -140,7 +141,7 @@ public final class CircuitAutoRouter {
         List<Vector> allPinPos = new ArrayList<>();
         for (int ei = 0; ei < elements.size(); ei++) {
             VisualElement el = elements.get(ei);
-            List<Pin> elPins = el.getPins();
+            Pins elPins = el.getPins();
             for (int pi = 0; pi < elPins.size(); pi++) {
                 Pin p = elPins.get(pi);
                 allPins.add(new PinRef(ei, pi, p.getDirection()));
@@ -290,8 +291,8 @@ public final class CircuitAutoRouter {
         long allow2 = allowedPos2 != null ? packGrid(toGrid(allowedPos2.x), toGrid(allowedPos2.y)) : Long.MIN_VALUE;
 
         for (VisualElement el : circuit.getElements()) {
-            List<Pin> pins = el.getPins();
-            if (pins.isEmpty()) {
+            Pins pins = el.getPins();
+            if (pins.size() == 0) {
                 continue;
             }
             GraphicMinMax mm = el.getMinMax(false);
@@ -359,7 +360,7 @@ public final class CircuitAutoRouter {
         int maxGy = Math.max(sy, ey) + SEARCH_MARGIN;
 
         for (VisualElement el : circuit.getElements()) {
-            if (el.getPins().isEmpty()) {
+            if (el.getPins().size() == 0) {
                 continue;
             }
             GraphicMinMax mm = el.getMinMax(false);
@@ -734,7 +735,7 @@ public final class CircuitAutoRouter {
                 Set<Long> occupied = new HashSet<>();
                 markWireCells(circuit.getWires(), occupied);
 
-                List<Wire> newWires = new ArrayList<>();
+                ArrayList<Wire> newWires = new ArrayList<>();
                 for (LogicalNet net : affected) {
                     List<Vector> pts = collectNetPoints(elements, net);
                     newWires.addAll(routeNet(circuit, pts, occupied));
@@ -763,7 +764,7 @@ public final class CircuitAutoRouter {
         List<Vector> pts = new ArrayList<>(net.pins.size() + net.danglingEnds.size());
         for (PinRef pr : net.pins) {
             if (pr.elementIndex >= 0 && pr.elementIndex < elements.size()) {
-                List<Pin> pins = elements.get(pr.elementIndex).getPins();
+                Pins pins = elements.get(pr.elementIndex).getPins();
                 if (pr.pinIndex >= 0 && pr.pinIndex < pins.size()) {
                     pts.add(pins.get(pr.pinIndex).getPos());
                 }
@@ -786,7 +787,7 @@ public final class CircuitAutoRouter {
             return false;
         }
         for (VisualElement el : circuit.getElements()) {
-            if (el.getPins().isEmpty()) {
+            if (el.getPins().size() == 0) {
                 continue;
             }
             GraphicMinMax mm = el.getMinMax(false);
@@ -818,7 +819,7 @@ public final class CircuitAutoRouter {
             VisualElement hit = null;
             GraphicMinMax hitBox = null;
             for (VisualElement el : circuit.getElements()) {
-                if (el.getPins().isEmpty()) {
+                if (el.getPins().size() == 0) {
                     continue;
                 }
                 GraphicMinMax mm = el.getMinMax(false);
