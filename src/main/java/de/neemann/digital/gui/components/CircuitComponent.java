@@ -3059,15 +3059,22 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
             Vector p = getPosVector(e);
 
+            Wire clickedWire = getCircuit().getWireAt(p, SIZE2);
+
             // Magnetic pin click -> start a wire from the snapped pin.
+            // If the user clicked directly on a wire segment (e.g. a short wire they want to
+            // select/delete), only start wiring when clicking right on top of the pin itself.
             if (!mouse.isClickModifier(e)) {
                 Vector pinPos = findNearPinPos(p);
                 if (pinPos != null) {
-                    if (!isLocked()) {
-                        clearSelection();
-                        mouseWireRect.activate(pinPos);
+                    boolean onWireBody = clickedWire != null && p.sub(pinPos).len() > SIZE * 0.35;
+                    if (!onWireBody) {
+                        if (!isLocked()) {
+                            clearSelection();
+                            mouseWireRect.activate(pinPos);
+                        }
+                        return;
                     }
-                    return;
                 }
             }
 
@@ -3088,32 +3095,17 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 return;
             }
 
-            Wire wire = getCircuit().getWireAt(p, SIZE2);
-            if (wire != null) {
+            if (clickedWire != null) {
                 if (isLocked()) return;
                 if (e.isAltDown()) {
                     clearSelection();
-                    mouseWireRect.activate(snapPointOnWire(wire, p));
+                    mouseWireRect.activate(snapPointOnWire(clickedWire, p));
                     return;
                 }
-                if (!mouse.isClickModifier(e)) {
-                    double tipRadius = SIZE * 0.45;
-                    Vector danglingTip = null;
-                    if (p.sub(wire.p1).len() <= tipRadius && isDanglingWireEnd(wire, wire.p1)) {
-                        danglingTip = wire.p1;
-                    } else if (p.sub(wire.p2).len() <= tipRadius && isDanglingWireEnd(wire, wire.p2)) {
-                        danglingTip = wire.p2;
-                    }
-                    if (danglingTip != null) {
-                        clearSelection();
-                        mouseWireRect.activate(danglingTip);
-                        return;
-                    }
-                }
                 if (mouse.isClickModifier(e)) {
-                    toggleSelection(wire);
-                } else if (!selectedWires.contains(wire) || selectedWires.size() > 1 || !selectedElements.isEmpty()) {
-                    setSelection(wire);
+                    toggleSelection(clickedWire);
+                } else if (!selectedWires.contains(clickedWire) || selectedWires.size() > 1 || !selectedElements.isEmpty()) {
+                    setSelection(clickedWire);
                 }
                 return;
             }
@@ -3751,6 +3743,26 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
         }
     }
 
+    private void deleteDuringWiring(Vector startPos) {
+        if (!isLocked()) {
+            Circuit c = getCircuit();
+            Wire target = null;
+            if (lastMousePos != null) {
+                Vector cursorWorld = getPosVector(lastMousePos.x, lastMousePos.y);
+                target = c.getWireAt(cursorWorld, SIZE2);
+            }
+            if (target == null && startPos != null) {
+                target = c.getWireAt(startPos, SIZE2);
+            }
+            if (target != null) {
+                selectedWires.remove(target);
+                modify(new ModifyDeleteWire(target));
+                getCircuit().elementsMoved();
+            }
+        }
+        mouseNormal.activate();
+    }
+
     private final class MouseControllerWireDiag extends MouseController {
         private Wire wire;
         private boolean dragInitiated;
@@ -3761,11 +3773,17 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         private void activate(Vector startPos, Vector endPos, boolean fromDrag) {
             super.activate();
+            deleteAction.setEnabled(!isLocked());
             dragInitiated = fromDrag;
             wire = new Wire(raster(startPos), raster(endPos));
             setWiringStatus(
-                    "连线中（斜线） · D 切换直角 · 右键/Esc 取消",
-                    "Wiring (diagonal) · D orthogonal · Right-click/Esc cancel");
+                    "连线中（斜线） · D 切换直角 · Del 删除/取消 · 右键/Esc 取消",
+                    "Wiring (diagonal) · D orthogonal · Del delete/cancel · Right-click/Esc cancel");
+        }
+
+        @Override
+        public void delete() {
+            deleteDuringWiring(wire != null ? wire.p1 : null);
         }
 
         @Override
@@ -3858,14 +3876,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         private void activate(Vector startPos, Vector endPos, boolean fromDrag) {
             super.activate();
+            deleteAction.setEnabled(!isLocked());
             dragInitiated = fromDrag;
             initialPos = raster(startPos);
             selectionMade = true;
             lastPosition = raster(endPos);
             setWiringStatus(
-                    "连线中（自动避障） · F/空格 切换拐角 · D 切换斜线 · 右键/Esc 取消",
-                    "Wiring (auto-avoid) · F/Space flip corner · D diagonal · Right-click/Esc cancel");
+                    "连线中（自动避障） · F/空格 切换拐角 · D 切换斜线 · Del 删除/取消 · 右键/Esc 取消",
+                    "Wiring (auto-avoid) · F/Space flip corner · D diagonal · Del delete/cancel · Right-click/Esc cancel");
             setWires();
+        }
+
+        @Override
+        public void delete() {
+            deleteDuringWiring(initialPos);
         }
 
         @Override
@@ -3985,6 +4009,7 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
 
         private void activate(Wire wire, Vector anchor, Vector moving) {
             super.activate();
+            deleteAction.setEnabled(!isLocked());
             this.origWire = wire;
             this.anchorPos = raster(anchor);
             this.movingPos = raster(moving);
@@ -3993,9 +4018,20 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
             shallowCopy = getCircuit().createShallowCopy();
             shallowCopy.delete(origWire);
             setWiringStatus(
-                    "拖动导线末端重连 · 吸附至新引脚或导线 · F/空格 切换拐角 · Esc 取消",
-                    "Reconnect wire end · Snap to pin or wire · F/Space flip corner · Esc cancel");
+                    "拖动导线末端重连 · 吸附至新引脚或导线 · F/空格 切换拐角 · Del 删除 · Esc 取消",
+                    "Reconnect wire end · Snap to pin or wire · F/Space flip corner · Del delete · Esc cancel");
             reroutePreview();
+        }
+
+        @Override
+        public void delete() {
+            if (!isLocked() && origWire != null) {
+                selectedWires.remove(origWire);
+                modify(new ModifyDeleteWire(origWire));
+                getCircuit().elementsMoved();
+            }
+            clearSelection();
+            mouseNormal.activate();
         }
 
         private void reroutePreview() {
@@ -4607,7 +4643,9 @@ public class CircuitComponent extends JComponent implements ChangedListener, Lib
                 occupancy.addWires(circuit.getWires());
                 ArrayList<Wire> newWires = new ArrayList<>();
                 for (CircuitAutoRouter.LogicalNet net : affectedNets) {
-                    List<Vector> pts = CircuitAutoRouter.collectNetPoints(circuitElements, net);
+                    List<Vector> pts = net.getPins().size() >= 2
+                            ? CircuitAutoRouter.collectNetPinPoints(circuitElements, net)
+                            : CircuitAutoRouter.collectNetPoints(circuitElements, net);
                     newWires.addAll(CircuitAutoRouter.routeNetIsolated(circuit, pts, occupancy));
                 }
                 if (!newWires.isEmpty()) {

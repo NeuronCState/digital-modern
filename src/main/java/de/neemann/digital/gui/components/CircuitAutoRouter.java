@@ -1304,7 +1304,9 @@ public final class CircuitAutoRouter {
 
                 ArrayList<Wire> newWires = new ArrayList<>();
                 for (LogicalNet net : affected) {
-                    List<Vector> pts = collectNetPoints(elements, net);
+                    List<Vector> pts = net.pins.size() >= 2
+                            ? collectNetPinPoints(elements, net)
+                            : collectNetPoints(elements, net);
                     newWires.addAll(routeNetIsolated(circuit, pts, occupancy));
                 }
                 if (!newWires.isEmpty()) {
