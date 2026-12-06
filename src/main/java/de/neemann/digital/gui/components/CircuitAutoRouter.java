@@ -12,6 +12,7 @@ import de.neemann.digital.draw.elements.Pins;
 import de.neemann.digital.draw.elements.VisualElement;
 import de.neemann.digital.draw.elements.Wire;
 import de.neemann.digital.draw.graphics.GraphicMinMax;
+import de.neemann.digital.draw.graphics.TransformRotate;
 import de.neemann.digital.draw.graphics.Vector;
 import de.neemann.digital.undo.Modification;
 
@@ -29,6 +30,7 @@ public final class CircuitAutoRouter {
     private static final int STEP_COST = 10;
     private static final int BEND_COST = 18;
     private static final int CONGESTION_COST = 24;
+    private static final int SIDE_ENTRY_PENALTY = 120;
     private static final int MAX_EXPANSIONS = 25000;
     private static final int SEARCH_MARGIN = 18;
 
@@ -287,10 +289,29 @@ public final class CircuitAutoRouter {
         long allow1 = allowedPos1 != null ? packGrid(toGrid(allowedPos1.x), toGrid(allowedPos1.y)) : Long.MIN_VALUE;
         long allow2 = allowedPos2 != null ? packGrid(toGrid(allowedPos2.x), toGrid(allowedPos2.y)) : Long.MIN_VALUE;
 
+        // Unblock the 1-cell outward doorway of allowedPos1/allowedPos2 on their own element
+        // so sibling inverter bubbles (e.g. C/R on an SR flip-flop) never block an adjacent
+        // uninverted pin's empty doorway cell (e.g. left of S).
+        long door1 = computePinDoorwayKey(circuit, allowedPos1);
+        long door2 = computePinDoorwayKey(circuit, allowedPos2);
+        Set<Long> allPinKeys = new HashSet<>();
+        for (VisualElement el : circuit.getElements()) {
+            for (Pin p : el.getPins()) {
+                allPinKeys.add(packGrid(toGrid(p.getPos().x), toGrid(p.getPos().y)));
+            }
+        }
+
         for (VisualElement el : circuit.getElements()) {
             Pins pins = el.getPins();
             if (pins.size() == 0) {
                 continue;
+            }
+            boolean ownsAllow1 = false;
+            boolean ownsAllow2 = false;
+            for (Pin p : pins) {
+                long pk = packGrid(toGrid(p.getPos().x), toGrid(p.getPos().y));
+                if (pk == allow1) ownsAllow1 = true;
+                if (pk == allow2) ownsAllow2 = true;
             }
             GraphicMinMax mm = el.getMinMax(false);
             if (mm != null && mm.getMin() != null && mm.getMax() != null) {
@@ -301,9 +322,14 @@ public final class CircuitAutoRouter {
                 for (int gx = minGx; gx <= maxGx; gx++) {
                     for (int gy = minGy; gy <= maxGy; gy++) {
                         long k = packGrid(gx, gy);
-                        if (k != allow1 && k != allow2) {
-                            blocked.add(k);
+                        if (k == allow1 || k == allow2) {
+                            continue;
                         }
+                        if ((ownsAllow1 && k == door1 && !allPinKeys.contains(k))
+                                || (ownsAllow2 && k == door2 && !allPinKeys.contains(k))) {
+                            continue;
+                        }
+                        blocked.add(k);
                     }
                 }
             }
@@ -315,6 +341,73 @@ public final class CircuitAutoRouter {
             }
         }
         return blocked;
+    }
+
+    private static long computePinDoorwayKey(Circuit circuit, Vector pos) {
+        if (pos == null) return Long.MIN_VALUE;
+        int[] norm = findPinOutwardNormal(circuit, pos);
+        if (norm == null) return Long.MIN_VALUE;
+        return packGrid(toGrid(pos.x) + norm[0], toGrid(pos.y) + norm[1]);
+    }
+
+    /**
+     * Computes the unit outward normal {@code {dx, dy}} of the pin at {@code pos},
+     * pointing straight away from the element body (so wires enter/exit straight on
+     * rather than grazing along the element border or inverter bubbles).
+     *
+     * @return {@code {dx, dy}} or {@code null} if {@code pos} is not on a pin
+     */
+    private static int[] findPinOutwardNormal(Circuit circuit, Vector pos) {
+        if (pos == null) return null;
+        long targetKey = packGrid(toGrid(pos.x), toGrid(pos.y));
+        for (VisualElement el : circuit.getElements()) {
+            Pins pins = el.getPins();
+            if (pins.size() == 0) continue;
+            for (Pin p : pins) {
+                if (packGrid(toGrid(p.getPos().x), toGrid(p.getPos().y)) != targetKey) {
+                    continue;
+                }
+                TransformRotate tr = new TransformRotate(new Vector(0, 0), el.getRotate());
+                Vector base = p.getDirection() == PinDescription.Direction.input
+                        ? new Vector(-1, 0) : new Vector(1, 0);
+                Vector rot = tr.transform(base);
+                int rx = Integer.compare(rot.x, 0);
+                int ry = Integer.compare(rot.y, 0);
+
+                GraphicMinMax mm = el.getMinMax(false);
+                if (mm != null && mm.getMin() != null && mm.getMax() != null) {
+                    int minX = mm.getMin().x;
+                    int maxX = mm.getMax().x;
+                    int minY = mm.getMin().y;
+                    int maxY = mm.getMax().y;
+                    int px = p.getPos().x;
+                    int py = p.getPos().y;
+                    int inX = px - rx * SIZE;
+                    int inY = py - ry * SIZE;
+                    int outX = px + rx * SIZE;
+                    int outY = py + ry * SIZE;
+                    boolean inwardInside = (inX > minX && inX < maxX && inY > minY && inY < maxY);
+                    boolean outwardOutside = (outX < minX || outX > maxX || outY < minY || outY > maxY);
+                    if (inwardInside || outwardOutside) {
+                        return new int[]{rx, ry};
+                    }
+                    // Custom shapes / top-bottom pins (e.g. Mux sel, FullAdder A_i/S_i)
+                    int[][] cands = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+                    for (int[] c : cands) {
+                        int cInX = px - c[0] * SIZE;
+                        int cInY = py - c[1] * SIZE;
+                        int cOutX = px + c[0] * SIZE;
+                        int cOutY = py + c[1] * SIZE;
+                        if ((cOutX < minX || cOutX > maxX || cOutY < minY || cOutY > maxY)
+                                && (cInX >= minX && cInX <= maxX && cInY >= minY && cInY <= maxY)) {
+                            return c;
+                        }
+                    }
+                }
+                return new int[]{rx, ry};
+            }
+        }
+        return null;
     }
 
     /**
@@ -520,16 +613,39 @@ public final class CircuitAutoRouter {
 
         boolean noOtherNets = (occupiedCells == null || occupiedCells.isEmpty())
                 && (occupancy == null || occupancy.isEmpty());
-        // Fast path: preferred L-shape is completely clear and uncluttered
+        int[] startNorm = findPinOutwardNormal(circuit, s);
+        int[] endNorm = findPinOutwardNormal(circuit, e);
+        // Fast path: preferred L-shape is completely clear and enters/exits pins straight on
         if (noOtherNets) {
             List<Wire> fast = tryLPath(sx, sy, ex, ey, preferHorizontal, blocked);
-            if (fast != null) {
+            if (fast != null && respectsPinNormals(fast, startNorm, endNorm)) {
                 return fast;
             }
         }
 
         return routeInternalWithDir(circuit, s, e, sx, sy, ex, ey, preferHorizontal,
                 blocked, occupiedCells, occupancy, 0, false);
+    }
+
+    private static boolean respectsPinNormals(List<Wire> wires, int[] startNorm, int[] endNorm) {
+        if (wires.isEmpty()) return true;
+        if (startNorm != null) {
+            Wire first = wires.get(0);
+            int dx = Integer.compare(first.p2.x, first.p1.x);
+            int dy = Integer.compare(first.p2.y, first.p1.y);
+            if (dx != startNorm[0] || dy != startNorm[1]) {
+                return false;
+            }
+        }
+        if (endNorm != null) {
+            Wire last = wires.get(wires.size() - 1);
+            int dx = Integer.compare(last.p2.x, last.p1.x);
+            int dy = Integer.compare(last.p2.y, last.p1.y);
+            if (dx != -endNorm[0] || dy != -endNorm[1]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<Wire> routeInternalWithDir(Circuit circuit, Vector s, Vector e,
@@ -540,6 +656,13 @@ public final class CircuitAutoRouter {
                                                    NetOccupancy occupancy,
                                                    int forbiddenStartDir,
                                                    boolean strictNoFallback) {
+        int[] startNorm = findPinOutwardNormal(circuit, s);
+        int[] endNorm = findPinOutwardNormal(circuit, e);
+        int sNormX = startNorm != null ? startNorm[0] : 0;
+        int sNormY = startNorm != null ? startNorm[1] : 0;
+        int eNormX = endNorm != null ? endNorm[0] : 0;
+        int eNormY = endNorm != null ? endNorm[1] : 0;
+
         // Compute search bounds expanding around start/end and any elements in between
         int minGx = Math.min(sx, ex) - SEARCH_MARGIN;
         int maxGx = Math.max(sx, ex) + SEARCH_MARGIN;
@@ -577,7 +700,7 @@ public final class CircuitAutoRouter {
         PinDoorways pinDoorways = occupancy != null ? buildPinDoorways(circuit, s, e, blocked) : PinDoorways.EMPTY;
         RouteContext ctx = new RouteContext(
                 preferHorizontal, minGx, maxGx, minGy, maxGy, blocked, pinDoorways, occupiedCells,
-                occupancy, MAX_EXPANSIONS, forbiddenStartDir, 14);
+                occupancy, MAX_EXPANSIONS, forbiddenStartDir, 14, sNormX, sNormY, eNormX, eNormY);
         List<Wire> aStarPath = runAStar(sx, sy, ex, ey, ctx);
         if (aStarPath != null && !aStarPath.isEmpty()) {
             return aStarPath;
@@ -590,7 +713,8 @@ public final class CircuitAutoRouter {
                 Math.max(maxGx + 24, circMaxX + 32),
                 Math.min(minGy - 24, circMinY - 32),
                 Math.max(maxGy + 24, circMaxY + 32),
-                blocked, pinDoorways, occupiedCells, occupancy, MAX_EXPANSIONS * 4, forbiddenStartDir, 25);
+                blocked, pinDoorways, occupiedCells, occupancy, MAX_EXPANSIONS * 4, forbiddenStartDir, 25,
+                sNormX, sNormY, eNormX, eNormY);
         aStarPath = runAStar(sx, sy, ex, ey, wideCtx);
         if (aStarPath != null && !aStarPath.isEmpty()) {
             return aStarPath;
@@ -604,7 +728,8 @@ public final class CircuitAutoRouter {
                     Math.max(maxGx + 32, circMaxX + 48),
                     Math.min(minGy - 32, circMinY - 48),
                     Math.max(maxGy + 32, circMaxY + 48),
-                    blocked, PinDoorways.EMPTY, occupiedCells, occupancy, MAX_EXPANSIONS * 6, forbiddenStartDir, 30);
+                    blocked, PinDoorways.EMPTY, occupiedCells, occupancy, MAX_EXPANSIONS * 6, forbiddenStartDir, 30,
+                    sNormX, sNormY, eNormX, eNormY);
             aStarPath = runAStar(sx, sy, ex, ey, relaxedCtx);
             if (aStarPath != null && !aStarPath.isEmpty()) {
                 return aStarPath;
@@ -633,13 +758,18 @@ public final class CircuitAutoRouter {
         private final int maxExpansions;
         private final int forbiddenStartDir;
         private final int heuristicWeightTenths;
+        private final int startNormX;
+        private final int startNormY;
+        private final int endNormX;
+        private final int endNormY;
 
         private RouteContext(boolean preferHorizontal, int minGx, int maxGx,
                              int minGy, int maxGy, Set<Long> blocked,
                              PinDoorways pinDoorways,
                              Set<Long> occupiedCells, NetOccupancy occupancy,
                              int maxExpansions, int forbiddenStartDir,
-                             int heuristicWeightTenths) {
+                             int heuristicWeightTenths,
+                             int startNormX, int startNormY, int endNormX, int endNormY) {
             this.preferHorizontal = preferHorizontal;
             this.minGx = minGx;
             this.maxGx = maxGx;
@@ -652,6 +782,10 @@ public final class CircuitAutoRouter {
             this.maxExpansions = maxExpansions;
             this.forbiddenStartDir = forbiddenStartDir;
             this.heuristicWeightTenths = heuristicWeightTenths;
+            this.startNormX = startNormX;
+            this.startNormY = startNormY;
+            this.endNormX = endNormX;
+            this.endNormY = endNormY;
         }
     }
 
@@ -778,12 +912,21 @@ public final class CircuitAutoRouter {
                 }
                 int cost = STEP_COST;
                 if (cur.dir == 0) {
-                    boolean isHoriz = ndir == 1;
-                    if (isHoriz != ctx.preferHorizontal) {
-                        cost += 3;
+                    if ((ctx.startNormX != 0 || ctx.startNormY != 0)
+                            && (d[0] != ctx.startNormX || d[1] != ctx.startNormY)) {
+                        cost += SIDE_ENTRY_PENALTY;
+                    } else {
+                        boolean isHoriz = ndir == 1;
+                        if (isHoriz != ctx.preferHorizontal) {
+                            cost += 3;
+                        }
                     }
                 } else if (isBend) {
                     cost += BEND_COST;
+                }
+                if (isGoal && (ctx.endNormX != 0 || ctx.endNormY != 0)
+                        && (d[0] != -ctx.endNormX || d[1] != -ctx.endNormY)) {
+                    cost += SIDE_ENTRY_PENALTY;
                 }
                 if (ctx.occupancy != null && !isGoal) {
                     if (ctx.occupancy.isJunction(cellKey) || ctx.occupancy.isOccupiedInDir(cellKey, ndir)) {
